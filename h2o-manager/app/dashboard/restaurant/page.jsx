@@ -40,12 +40,15 @@ const EMPTY_CMD = { nom_client: '', telephone: '', table_num: '', lignes: [{ ...
 const EMPTY_MENU = { nom: '', description: '', prix: '', categorie: 'plat', disponible: true, photo: '' }
 
 // ── Éditeur de lignes de commande ─────────────────────────
-function LignesEditor({ lignes, menuItems, onChange }) {
+function LignesEditor({ lignes, menuItems, stockItems = [], onChange }) {
   function update(i, field, val) {
     onChange(lignes.map((l, idx) => idx === i ? { ...l, [field]: val } : l))
   }
   function remove(i) { onChange(lignes.filter((_, idx) => idx !== i)) }
   function add() { onChange([...lignes, { ...EMPTY_LIGNE }]) }
+  function addFromStock(p) {
+    onChange([...lignes.filter(l => l.nom || l.prix), { nom: p.nom, qte: 1, prix: p.prix_unitaire, stock_id: p.id }])
+  }
   function addFromMenu(item) {
     onChange([...lignes, { nom: item.nom, qte: 1, prix: item.prix, menu_id: item.id }])
   }
@@ -81,6 +84,24 @@ function LignesEditor({ lignes, menuItems, onChange }) {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Produits suivis en stock : la commande servie / payée déduit automatiquement le stock */}
+      {stockItems.length > 0 && (
+        <div className="mb-3 p-3 rounded-xl" style={{ backgroundColor: 'var(--bg-2)' }}>
+          <p className="text-xs font-semibold uppercase tracking-wide mb-2" style={{ color: 'var(--text-3)' }}>
+            Ajouter depuis le stock <span className="normal-case font-normal">(déduit automatiquement le stock)</span>
+          </p>
+          <div className="flex flex-wrap gap-1">
+            {stockItems.map(p => (
+              <button key={p.id} type="button" onClick={() => addFromStock(p)}
+                className="text-xs px-2 py-1 rounded-lg border transition-opacity hover:opacity-70"
+                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)', color: 'var(--text-2)' }}>
+                {p.nom}{p.prix_unitaire > 0 ? ` — ${formatFCFA(p.prix_unitaire)}` : ''}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -125,6 +146,7 @@ export default function Restaurant() {
   const [tab, setTab]             = useState('commandes')
   const [commandes, setCommandes] = useState([])
   const [menuItems, setMenuItems] = useState([])
+  const [stockItems, setStockItems] = useState([])
   const [loading, setLoading]     = useState(true)
   const [filter, setFilter]           = useState('tous')
   const [catFilter, setCatFilter]     = useState('tous')
@@ -156,6 +178,9 @@ export default function Restaurant() {
   const loadMenu = useCallback(async () => {
     const { data } = await supabase.from('menu_restaurant').select('*').order('categorie').order('nom')
     setMenuItems(data || [])
+    // Produits du module Stock (facultatif : ignoré si le module n'est pas installé)
+    const { data: st } = await supabase.from('stock_produits').select('id, nom, prix_unitaire').eq('actif', true).order('categorie').order('ordre')
+    setStockItems(st || [])
   }, [])
 
   useEffect(() => {
@@ -682,6 +707,7 @@ export default function Restaurant() {
               <LignesEditor
                 lignes={formCmd.lignes}
                 menuItems={menuItems}
+                stockItems={stockItems}
                 onChange={lignes => setFormCmd(p => ({ ...p, lignes }))}
               />
               <div className="grid grid-cols-2 gap-3">
