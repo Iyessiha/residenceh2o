@@ -40,99 +40,105 @@ const EMPTY_CMD = { nom_client: '', telephone: '', table_num: '', lignes: [{ ...
 const EMPTY_MENU = { nom: '', description: '', prix: '', categorie: 'plat', disponible: true, photo: '' }
 
 // ── Éditeur de lignes de commande ─────────────────────────
+// Recherche unique (menu + stock), ajout en un clic (un 2e clic augmente la quantité), quantités +/−
 function LignesEditor({ lignes, menuItems, stockItems = [], onChange }) {
-  function update(i, field, val) {
-    onChange(lignes.map((l, idx) => idx === i ? { ...l, [field]: val } : l))
-  }
-  function remove(i) { onChange(lignes.filter((_, idx) => idx !== i)) }
-  function add() { onChange([...lignes, { ...EMPTY_LIGNE }]) }
-  function addFromStock(p) {
-    onChange([...lignes.filter(l => l.nom || l.prix), { nom: p.nom, qte: 1, prix: p.prix_unitaire, stock_id: p.id }])
-  }
-  function addFromMenu(item) {
-    onChange([...lignes, { nom: item.nom, qte: 1, prix: item.prix, menu_id: item.id }])
-  }
+  const [recherche, setRecherche] = useState('')
+  const [source, setSource] = useState('tout')   // tout | menu | stock
 
+  const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const catalogue = [
+    ...menuItems.filter(m => m.disponible).map(m => ({ cle: `m:${m.id}`, type: 'menu', nom: m.nom, prix: m.prix || 0, libelle: m.prix_libelle, groupe: CAT_MAP[m.categorie]?.label || 'Menu', ligne: { nom: m.nom, prix: m.prix || 0, menu_id: m.id } })),
+    ...stockItems.map(p => ({ cle: `s:${p.id}`, type: 'stock', nom: p.nom, prix: p.prix_unitaire || 0, groupe: p.sous_categorie || 'Stock', ligne: { nom: p.nom, prix: p.prix_unitaire || 0, stock_id: p.id } })),
+  ]
+  const q = norm(recherche)
+  const resultats = catalogue.filter(c => (source === 'tout' || c.type === source) && (!q || norm(c.nom).includes(q) || norm(c.groupe).includes(q)))
+
+  const lignesUtiles = lignes.filter(l => l.nom || (parseInt(l.prix) || 0) > 0)
   const total = lignes.reduce((s, l) => s + (parseInt(l.qte) || 0) * (parseInt(l.prix) || 0), 0)
-  const disponibles = menuItems.filter(m => m.disponible)
+  const nbArticles = lignes.reduce((s, l) => s + (l.nom ? (parseInt(l.qte) || 0) : 0), 0)
+
+  const update = (i, patch) => onChange(lignes.map((l, idx) => idx === i ? { ...l, ...patch } : l))
+  const remove = (i) => { const r = lignes.filter((_, idx) => idx !== i); onChange(r.length ? r : [{ ...EMPTY_LIGNE }]) }
+  const changerQte = (i, delta) => {
+    const n = (parseInt(lignes[i].qte) || 0) + delta
+    if (n <= 0) remove(i); else update(i, { qte: n })
+  }
+  function ajouter(c) {
+    const cle = (l) => c.type === 'stock' ? l.stock_id === c.ligne.stock_id : l.menu_id === c.ligne.menu_id && !l.stock_id
+    const idx = lignes.findIndex(cle)
+    if (idx >= 0) { update(idx, { qte: (parseInt(lignes[idx].qte) || 0) + 1 }); return }
+    onChange([...lignes.filter(l => l.nom || (parseInt(l.prix) || 0) > 0), { ...c.ligne, qte: 1 }])
+  }
+  const qteDe = (c) => {
+    const l = lignes.find(l => c.type === 'stock' ? l.stock_id === c.ligne.stock_id : l.menu_id === c.ligne.menu_id && !l.stock_id)
+    return l ? (parseInt(l.qte) || 0) : 0
+  }
 
   return (
     <div>
-      {/* Raccourcis menu par catégorie */}
-      {disponibles.length > 0 && (
-        <div className="mb-3 p-3 rounded-xl" style={{ backgroundColor: 'var(--bg-2)' }}>
-          <p className="text-xs font-semibold uppercase tracking-wide mb-2" style={{ color: 'var(--text-3)' }}>
-            Ajouter depuis le menu
-          </p>
-          {CATEGORIES.filter(c => disponibles.some(m => m.categorie === c.key)).map(cat => (
-            <div key={cat.key} className="mb-2">
-              <p className="text-xs font-medium mb-1" style={{ color: 'var(--text-3)' }}>
-                {cat.emoji} {cat.label}
-              </p>
-              <div className="flex flex-wrap gap-1">
-                {disponibles.filter(m => m.categorie === cat.key).map(item => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => addFromMenu(item)}
-                    className="text-xs px-2 py-1 rounded-lg border transition-opacity hover:opacity-70"
-                    style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)', color: 'var(--text-2)' }}
-                  >
-                    {item.nom} — {item.prix_libelle || formatFCFA(item.prix)}
-                  </button>
-                ))}
+      {/* Recherche dans le menu et le stock */}
+      {catalogue.length > 0 && (
+        <div className="mb-4">
+          <div className="flex items-center gap-2 mb-2">
+            <input className="input" style={{ flex: 1, minWidth: 0 }} type="search" placeholder="🔍 Rechercher un plat, une boisson…" value={recherche} onChange={e => setRecherche(e.target.value)} />
+            {stockItems.length > 0 && (
+              <select className="input" style={{ width: 'auto', flexShrink: 0 }} value={source} onChange={e => setSource(e.target.value)} aria-label="Source">
+                <option value="tout">Tout</option><option value="menu">Menu</option><option value="stock">Stock</option>
+              </select>
+            )}
+          </div>
+          <div className="rounded-xl p-2 max-h-44 overflow-y-auto" style={{ backgroundColor: 'var(--bg-2)' }}>
+            {resultats.length === 0 ? (
+              <p className="text-xs text-center py-3" style={{ color: 'var(--text-3)' }}>Aucun résultat. Utilisez « + Ligne libre » ci-dessous.</p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {resultats.slice(0, 60).map(c => {
+                  const n = qteDe(c)
+                  return (
+                    <button key={c.cle} type="button" onClick={() => ajouter(c)}
+                      className="text-xs px-2.5 py-1.5 rounded-lg border transition-opacity hover:opacity-70 text-left"
+                      style={{ borderColor: n ? 'var(--primary)' : 'var(--border)', backgroundColor: n ? 'var(--primary)' : 'var(--bg)', color: n ? '#fff' : 'var(--text-2)' }}>
+                      {n > 0 && <strong>{n}× </strong>}{c.nom}
+                      <span style={{ opacity: 0.75 }}> · {c.libelle || (c.prix ? formatFCFA(c.prix) : '—')}</span>
+                      {c.type === 'stock' && <span title="Déduit le stock" style={{ opacity: 0.75 }}> 📦</span>}
+                    </button>
+                  )
+                })}
               </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Produits suivis en stock : la commande servie / payée déduit automatiquement le stock */}
-      {stockItems.length > 0 && (
-        <div className="mb-3 p-3 rounded-xl" style={{ backgroundColor: 'var(--bg-2)' }}>
-          <p className="text-xs font-semibold uppercase tracking-wide mb-2" style={{ color: 'var(--text-3)' }}>
-            Ajouter depuis le stock <span className="normal-case font-normal">(déduit automatiquement le stock)</span>
-          </p>
-          <div className="flex flex-wrap gap-1">
-            {stockItems.map(p => (
-              <button key={p.id} type="button" onClick={() => addFromStock(p)}
-                className="text-xs px-2 py-1 rounded-lg border transition-opacity hover:opacity-70"
-                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)', color: 'var(--text-2)' }}>
-                {p.nom}{p.prix_unitaire > 0 ? ` — ${formatFCFA(p.prix_unitaire)}` : ''}
-              </button>
-            ))}
+            )}
           </div>
+          {stockItems.length > 0 && <p className="text-xs mt-1" style={{ color: 'var(--text-3)' }}>📦 = produit suivi en stock : servi ou payé, il est déduit automatiquement.</p>}
         </div>
       )}
 
-      {/* Lignes */}
+      {/* Ticket */}
       <label className="label">Détail de la commande</label>
-      <div className="space-y-2 mb-2">
-        <div className="grid grid-cols-12 gap-1 text-xs font-semibold px-1" style={{ color: 'var(--text-3)' }}>
-          <span className="col-span-5">Article / Plat</span>
-          <span className="col-span-2 text-center">Qté</span>
-          <span className="col-span-3 text-right">Prix unit.</span>
-          <span className="col-span-2" />
-        </div>
-        {lignes.map((l, i) => (
-          <div key={i} className="grid grid-cols-12 gap-1 items-center">
-            <input className="input py-1.5 text-sm col-span-5" placeholder="Plat, boisson…"
-              value={l.nom} onChange={e => update(i, 'nom', e.target.value)} />
-            <input className="input py-1.5 text-sm col-span-2 text-center" type="number" min="1"
-              value={l.qte} onChange={e => update(i, 'qte', e.target.value)} />
-            <input className="input py-1.5 text-sm col-span-3 text-right" type="number" min="0"
-              value={l.prix} onChange={e => update(i, 'prix', e.target.value)} />
-            <button onClick={() => remove(i)} disabled={lignes.length === 1}
-              className="col-span-2 flex items-center justify-center h-8 rounded text-xs disabled:opacity-30 hover:opacity-70"
-              style={{ color: '#DC2626' }}>✕</button>
-          </div>
-        ))}
+      <div className="rounded-xl border overflow-hidden mb-2" style={{ borderColor: 'var(--border)' }}>
+        {lignes.map((l, i) => {
+          const sousTotal = (parseInt(l.qte) || 0) * (parseInt(l.prix) || 0)
+          return (
+            <div key={i} className="flex flex-wrap items-center gap-2 p-2 border-b last:border-b-0" style={{ borderColor: 'var(--border-2)' }}>
+              <input className="input py-1.5 text-sm" style={{ flex: '1 1 140px', minWidth: 0 }} placeholder="Plat, boisson…" value={l.nom}
+                onChange={e => update(i, { nom: e.target.value, stock_id: undefined, menu_id: undefined })} />
+              <div className="flex items-center rounded-lg border" style={{ borderColor: 'var(--border)' }}>
+                <button type="button" onClick={() => changerQte(i, -1)} className="w-8 h-8 text-lg leading-none hover:opacity-60" aria-label="Moins">−</button>
+                <input className="w-10 text-center text-sm bg-transparent outline-none" type="number" min="1" inputMode="numeric" value={l.qte} onChange={e => update(i, { qte: e.target.value })} />
+                <button type="button" onClick={() => changerQte(i, 1)} className="w-8 h-8 text-lg leading-none hover:opacity-60" aria-label="Plus">+</button>
+              </div>
+              <input className="input py-1.5 text-sm text-right" style={{ width: 96, flexShrink: 0 }} type="number" min="0" inputMode="numeric" value={l.prix} onChange={e => update(i, { prix: e.target.value })} aria-label="Prix unitaire" />
+              <span className="text-sm font-semibold text-right whitespace-nowrap" style={{ color: 'var(--text)', width: 96, flexShrink: 0 }}>{formatFCFA(sousTotal)}</span>
+              <button type="button" onClick={() => remove(i)} className="w-7 h-8 text-sm hover:opacity-70" style={{ color: '#DC2626' }} aria-label="Retirer la ligne">✕</button>
+            </div>
+          )
+        })}
       </div>
-      <div className="flex items-center justify-between mt-1">
-        <button onClick={add} className="text-xs font-semibold hover:opacity-70" style={{ color: 'var(--primary)' }}>
-          + Ligne libre
-        </button>
-        <span className="text-sm font-bold" style={{ color: 'var(--text)' }}>Total : {formatFCFA(total)}</span>
+      <div className="flex items-center justify-between">
+        <button type="button" onClick={() => onChange([...lignes, { ...EMPTY_LIGNE }])} className="text-xs font-semibold hover:opacity-70" style={{ color: 'var(--primary)' }}>+ Ligne libre</button>
+        <span className="text-xs" style={{ color: 'var(--text-3)' }}>{nbArticles} article(s)</span>
+      </div>
+      <div className="flex items-center justify-between mt-3 p-3 rounded-xl" style={{ backgroundColor: 'var(--bg-2)' }}>
+        <span className="text-sm font-semibold" style={{ color: 'var(--text-2)' }}>Total à payer</span>
+        <span className="text-xl font-bold" style={{ color: 'var(--primary)' }}>{formatFCFA(total)}</span>
       </div>
     </div>
   )
@@ -179,7 +185,8 @@ export default function Restaurant() {
     const { data } = await supabase.from('menu_restaurant').select('*').order('categorie').order('nom')
     setMenuItems(data || [])
     // Produits du module Stock (facultatif : ignoré si le module n'est pas installé)
-    const { data: st } = await supabase.from('stock_produits').select('id, nom, prix_unitaire').eq('actif', true).order('categorie').order('ordre')
+    let { data: st, error: errSt } = await supabase.from('stock_produits').select('id, nom, prix_unitaire, sous_categorie').eq('actif', true).order('categorie').order('ordre')
+    if (errSt) ({ data: st } = await supabase.from('stock_produits').select('id, nom, prix_unitaire').eq('actif', true).order('categorie').order('ordre'))
     setStockItems(st || [])
   }, [])
 
@@ -230,8 +237,12 @@ export default function Restaurant() {
     setShowFormCmd(true)
   }
   async function saveCmd() {
+    const lignes = (formCmd.lignes || [])
+      .filter(l => String(l.nom || '').trim() && (parseInt(l.qte) || 0) > 0)
+      .map(l => ({ ...l, nom: l.nom.trim(), qte: parseInt(l.qte) || 0, prix: parseInt(l.prix) || 0 }))
+    if (lignes.length === 0) { window.alert('Ajoutez au moins un article à la commande (nom et quantité).'); return }
     setSavingCmd(true)
-    const payload = { ...formCmd, montant_total: totalLignes(formCmd.lignes) }
+    const payload = { ...formCmd, nom_client: formCmd.nom_client.trim() || 'Client de passage', table_num: formCmd.table_num.trim(), lignes, montant_total: totalLignes(lignes) }
     const { error } = editIdCmd
       ? await supabase.from('commandes_restaurant').update(payload).eq('id', editIdCmd)
       : await supabase.from('commandes_restaurant').insert([payload])
@@ -682,7 +693,7 @@ export default function Restaurant() {
       {/* ── Modal Commande ────────────────────────────────── */}
       {showFormCmd && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="rounded-2xl p-6 w-full max-w-lg shadow-xl max-h-[90vh] overflow-y-auto" style={{ backgroundColor: 'var(--bg)' }}>
+          <div className="rounded-2xl p-5 sm:p-6 w-full max-w-2xl shadow-xl max-h-[92vh] overflow-y-auto" style={{ backgroundColor: 'var(--bg)' }}>
             <div className="flex items-center justify-between mb-5">
               <h2 className="text-lg font-bold" style={{ color: 'var(--text)' }}>
                 {editIdCmd ? 'Modifier la commande' : 'Nouvelle commande'}
@@ -690,19 +701,26 @@ export default function Restaurant() {
               <button onClick={() => setShowFormCmd(false)} className="text-xl" style={{ color: 'var(--text-3)' }}>×</button>
             </div>
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="label">Client *</label>
-                  <input className="input" value={formCmd.nom_client} onChange={e => setFormCmd(p => ({...p, nom_client: e.target.value}))} placeholder="Nom du client" />
-                </div>
-                <div>
-                  <label className="label">Téléphone</label>
-                  <input className="input" value={formCmd.telephone} onChange={e => setFormCmd(p => ({...p, telephone: e.target.value}))} />
-                </div>
-              </div>
               <div>
                 <label className="label">Table / Espace</label>
                 <input className="input" value={formCmd.table_num} onChange={e => setFormCmd(p => ({...p, table_num: e.target.value}))} placeholder="Table 3, Terrasse, Bar…" />
+                <div className="flex flex-wrap gap-1 mt-1.5">
+                  {['Bar', 'Terrasse', 'Piscine', 'À emporter', 'Chambre'].map(z => (
+                    <button key={z} type="button" onClick={() => setFormCmd(p => ({...p, table_num: z}))}
+                      className="text-xs px-2 py-0.5 rounded-full border hover:opacity-70"
+                      style={{ borderColor: 'var(--border)', color: 'var(--text-2)', backgroundColor: formCmd.table_num === z ? 'var(--bg-2)' : 'var(--bg)' }}>{z}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="label">Client <span style={{ color: 'var(--text-3)' }}>(facultatif)</span></label>
+                  <input className="input" value={formCmd.nom_client} onChange={e => setFormCmd(p => ({...p, nom_client: e.target.value}))} placeholder="Client de passage" />
+                </div>
+                <div>
+                  <label className="label">Téléphone</label>
+                  <input className="input" type="tel" inputMode="tel" value={formCmd.telephone} onChange={e => setFormCmd(p => ({...p, telephone: e.target.value}))} />
+                </div>
               </div>
               <LignesEditor
                 lignes={formCmd.lignes}
@@ -724,6 +742,9 @@ export default function Restaurant() {
                   </select>
                 </div>
               </div>
+              {['servie', 'payee'].includes(formCmd.statut) && stockItems.length > 0 && (
+                <p className="text-xs -mt-2" style={{ color: 'var(--text-3)' }}>Statut « {STATUTS[formCmd.statut]} » : les produits 📦 de la commande sont déduits du stock.</p>
+              )}
               <div>
                 <label className="label">Notes (optionnel)</label>
                 <textarea className="input" rows={2} value={formCmd.notes} onChange={e => setFormCmd(p => ({...p, notes: e.target.value}))} placeholder="Allergie, préférence…" />
@@ -731,7 +752,7 @@ export default function Restaurant() {
             </div>
             <div className="flex gap-3 mt-5">
               <button onClick={() => setShowFormCmd(false)} className="btn-secondary flex-1">Annuler</button>
-              <button onClick={saveCmd} disabled={savingCmd || !formCmd.nom_client} className="btn-primary flex-1">
+              <button onClick={saveCmd} disabled={savingCmd} className="btn-primary flex-1">
                 {savingCmd ? '...' : editIdCmd ? 'Mettre à jour' : 'Enregistrer'}
               </button>
             </div>

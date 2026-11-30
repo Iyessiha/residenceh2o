@@ -1,5 +1,5 @@
 'use client'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase'
 import { formatFCFA, formatDate } from '@/lib/utils'
 
@@ -60,7 +60,8 @@ export default function StockPage() {
       ])
       setProduits(p); setMouvements(m); setInventaires(inv.data || [])
     } catch (e) {
-      setErreur(/stock_(produits|mouvements)|relation .* does not exist|schema cache/i.test(e.message || '')
+      setErreur(/sous_categorie/i.test(e.message || '') ? "Exécutez le SQL « 20261201b_stock_sous_categories » dans Supabase > SQL Editor pour activer les sous-catégories, puis rechargez la page."
+        : /stock_(produits|mouvements)|relation .* does not exist|schema cache/i.test(e.message || '')
         ? "Le module Stock n'est pas encore installé : exécutez le SQL « 20261130_stock_inventaire » dans Supabase > SQL Editor, puis rechargez la page."
         : e.message)
     }
@@ -68,7 +69,22 @@ export default function StockPage() {
   }, [])
   useEffect(() => { charger() }, [charger])
 
-  const produitsCat = useMemo(() => produits.filter(p => p.categorie === categorie && p.actif), [produits, categorie])
+  // Produits rangés par sous-catégorie (les groupes suivent l'ordre de la fiche papier)
+  const rangerParGroupe = (liste) => {
+    const g = (p) => (p.sous_categorie || '').trim()
+    const rang = {}
+    liste.forEach(p => { const k = g(p); rang[k] = Math.min(rang[k] ?? Infinity, p.ordre ?? 0) })
+    return liste.slice().sort((a, b) => (g(a) === '') - (g(b) === '') || rang[g(a)] - rang[g(b)] || g(a).localeCompare(g(b)) || (a.ordre ?? 0) - (b.ordre ?? 0) || a.nom.localeCompare(b.nom))
+  }
+  const premierDuGroupe = (liste, i) => i === 0 || (liste[i - 1].sous_categorie || '') !== (liste[i].sous_categorie || '')
+  const enteteGroupe = (p, colSpan) => (
+    <tr key={`g-${p.id}`} style={{ backgroundColor: 'var(--bg-2)' }}>
+      <td colSpan={colSpan} className="table-td text-xs font-bold uppercase tracking-wide" style={{ color: 'var(--text-2)' }}>{p.sous_categorie || 'Autres'}</td>
+    </tr>
+  )
+  const produitsCat = useMemo(() => rangerParGroupe(produits.filter(p => p.categorie === categorie && p.actif)), [produits, categorie])
+  const produitsCatTous = useMemo(() => rangerParGroupe(produits.filter(p => p.categorie === categorie)), [produits, categorie])
+  const sousCategories = useMemo(() => [...new Set(produits.filter(p => p.categorie === (formProduit?.categorie || categorie)).map(p => (p.sous_categorie || '').trim()).filter(Boolean))], [produits, formProduit?.categorie, categorie])
   const parId = useMemo(() => Object.fromEntries(produits.map(p => [p.id, p])), [produits])
 
   // Fiche du mois : début, entrées, total dispo, sorties, pertes/écarts, reste, montant vendu
@@ -118,11 +134,22 @@ export default function StockPage() {
     charger()
   }
 
+  async function supprimerProduit(p) {
+    const nb = mouvements.filter(m => m.produit_id === p.id).length
+    const msg = nb > 0
+      ? `Supprimer « ${p.nom} » ?\n\nSes ${nb} mouvement(s) de stock seront supprimés aussi et les fiches passées changeront.\nPour le retirer des fiches sans perdre l'historique, utilisez plutôt Modifier > décocher « Produit actif ».`
+      : `Supprimer le produit « ${p.nom} » ?`
+    if (!window.confirm(msg)) return
+    const { error } = await supabase.from('stock_produits').delete().eq('id', p.id)
+    if (error) { window.alert('Suppression impossible : ' + error.message); return }
+    charger()
+  }
+
   async function enregistrerProduit() {
     const f = formProduit
     if (!f.nom.trim()) { setErreur('Le nom du produit est obligatoire.'); return }
     setSaving(true); setErreur('')
-    const payload = { nom: f.nom.trim(), categorie: f.categorie, prix_unitaire: nombre(f.prix_unitaire), seuil_alerte: nombre(f.seuil_alerte), sans_stock: !!f.sans_stock, actif: f.actif !== false }
+    const payload = { nom: f.nom.trim(), categorie: f.categorie, prix_unitaire: nombre(f.prix_unitaire), seuil_alerte: nombre(f.seuil_alerte), sans_stock: !!f.sans_stock, actif: f.actif !== false, sous_categorie: (f.sous_categorie || '').trim() || null }
     const { error } = f.id
       ? await supabase.from('stock_produits').update(payload).eq('id', f.id)
       : await supabase.from('stock_produits').insert([{ ...payload, ordre: (produits.filter(p => p.categorie === f.categorie).length + 1) * 10 }])
@@ -194,7 +221,7 @@ export default function StockPage() {
           <h1 className="text-2xl font-bold" style={{ color: 'var(--text)' }}>Stock & inventaire</h1>
           <p className="text-sm mt-0.5" style={{ color: 'var(--text-3)' }}>Les fiches de point-vente boissons et nourriture, avec le stock à jour</p>
         </div>
-        {onglet === 'produits' && <button className="btn-primary" onClick={() => setFormProduit({ nom: '', categorie, prix_unitaire: '', seuil_alerte: '', sans_stock: false, actif: true })}>+ Produit</button>}
+        {onglet === 'produits' && <button className="btn-primary" onClick={() => setFormProduit({ nom: '', categorie, sous_categorie: '', prix_unitaire: '', seuil_alerte: '', sans_stock: false, actif: true })}>+ Produit</button>}
         {onglet === 'fiche' && <button className="btn-secondary" onClick={exporterCSV} disabled={produitsCat.length === 0}>Exporter (CSV)</button>}
       </div>
 
@@ -230,9 +257,11 @@ export default function StockPage() {
             <th className="table-th text-right">Prix unit.</th><th className="table-th text-right">Montant vendu</th><th className="table-th"></th></tr></thead>
           <tbody>
             {produitsCat.length === 0 ? <tr><td colSpan={10} className="table-td text-center py-10" style={{ color: 'var(--text-3)' }}>Aucun produit dans cette catégorie</td></tr> :
-              produitsCat.map(p => { const x = fiche[p.id]; const bas = !p.sans_stock && p.seuil_alerte > 0 && stockActuel[p.id] <= p.seuil_alerte
+              produitsCat.map((p, idx) => { const x = fiche[p.id]; const bas = !p.sans_stock && p.seuil_alerte > 0 && stockActuel[p.id] <= p.seuil_alerte
                 return (
-                <tr key={p.id} className="border-t" style={{ borderColor: 'var(--border-2)' }}>
+                <Fragment key={p.id}>
+                {premierDuGroupe(produitsCat, idx) && enteteGroupe(p, 10)}
+                <tr className="border-t" style={{ borderColor: 'var(--border-2)' }}>
                   <td className="table-td font-medium" style={{ color: 'var(--text)' }}>{p.nom} {bas && <span className="badge bg-amber-100 text-amber-800 ml-1">Stock bas</span>}{p.sans_stock && <span className="text-xs ml-1" style={{ color: 'var(--text-3)' }}>(prestation)</span>}</td>
                   <td className="table-td text-right">{p.sans_stock ? '—' : x.debut}</td>
                   <td className="table-td text-right">{p.sans_stock ? '—' : x.entrees}</td>
@@ -246,7 +275,7 @@ export default function StockPage() {
                     {!p.sans_stock && <button className="text-xs px-2 py-1 rounded border mr-1 hover:opacity-70" style={{ borderColor: 'var(--border)', color: '#16A34A' }} onClick={() => setSaisie({ produit: p, type: 'entree', quantite: '', date: aujourdhui(), note: '' })}>+ Entrée</button>}
                     <button className="text-xs px-2 py-1 rounded border hover:opacity-70" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }} onClick={() => setSaisie({ produit: p, type: 'sortie', quantite: '', date: aujourdhui(), note: '' })}>− Sortie</button>
                   </td>
-                </tr>) })}
+                </tr></Fragment>) })}
             {produitsCat.length > 0 && <tr className="border-t-2 font-bold" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-2)' }}>
               <td className="table-td" colSpan={4}>TOTAL VENDU</td><td className="table-td text-right">{totaux.sorties}</td><td className="table-td" colSpan={3}></td><td className="table-td text-right whitespace-nowrap">{formatFCFA(totaux.montant)}</td><td className="table-td"></td></tr>}
           </tbody></table></div></div>
@@ -280,14 +309,16 @@ export default function StockPage() {
             <thead style={{ backgroundColor: 'var(--bg-2)' }}><tr><th className="table-th">Produit</th><th className="table-th text-right">Stock théorique</th><th className="table-th text-right">Compté</th><th className="table-th text-right">Écart</th><th className="table-th text-right">Valeur écart</th></tr></thead>
             <tbody>
               {lignesInv.length === 0 ? <tr><td colSpan={5} className="table-td text-center py-10" style={{ color: 'var(--text-3)' }}>Aucun produit</td></tr> :
-                lignesInv.map(({ p, theorique, compte, ecart }) => (
-                  <tr key={p.id} className="border-t" style={{ borderColor: 'var(--border-2)' }}>
+                lignesInv.map(({ p, theorique, compte, ecart }, idx) => (
+                  <Fragment key={p.id}>
+                  {premierDuGroupe(lignesInv.map(l => l.p), idx) && enteteGroupe(p, 5)}
+                  <tr className="border-t" style={{ borderColor: 'var(--border-2)' }}>
                     <td className="table-td font-medium" style={{ color: 'var(--text)' }}>{p.nom}</td>
                     <td className="table-td text-right">{theorique}</td>
                     <td className="table-td text-right"><input type="number" min="0" inputMode="numeric" className="input !w-24 !py-1 text-right" value={comptes[p.id] ?? ''} onChange={e => setComptes(c => ({ ...c, [p.id]: e.target.value }))} /></td>
                     <td className="table-td text-right font-semibold" style={{ color: ecart === null || ecart === 0 ? 'var(--text-3)' : ecart < 0 ? '#DC2626' : '#16A34A' }}>{ecart === null ? '—' : (ecart > 0 ? '+' : '') + ecart}</td>
                     <td className="table-td text-right whitespace-nowrap text-xs" style={{ color: 'var(--text-3)' }}>{ecart ? formatFCFA(ecart * p.prix_unitaire) : '—'}</td>
-                  </tr>))}
+                  </tr></Fragment>))}
             </tbody></table></div>
           <div className="p-4 flex flex-wrap items-center gap-3 border-t" style={{ borderColor: 'var(--border-2)' }}>
             <input className="input flex-1 min-w-[200px]" placeholder="Note (facultatif) : fin de mois, contrôle surprise…" value={noteInv} onChange={e => setNoteInv(e.target.value)} />
@@ -316,14 +347,16 @@ export default function StockPage() {
         <div className="card overflow-hidden"><div className="overflow-x-auto"><table className="w-full">
           <thead style={{ backgroundColor: 'var(--bg-2)' }}><tr><th className="table-th">Produit</th><th className="table-th text-right">Prix unitaire</th><th className="table-th text-right">Alerte si stock ≤</th><th className="table-th">Statut</th><th className="table-th"></th></tr></thead>
           <tbody>
-            {produits.filter(p => p.categorie === categorie).map(p => (
-              <tr key={p.id} className="border-t" style={{ borderColor: 'var(--border-2)', opacity: p.actif ? 1 : 0.5 }}>
+            {produitsCatTous.map((p, idx) => (
+              <Fragment key={p.id}>
+              {premierDuGroupe(produitsCatTous, idx) && enteteGroupe(p, 5)}
+              <tr className="border-t" style={{ borderColor: 'var(--border-2)', opacity: p.actif ? 1 : 0.5 }}>
                 <td className="table-td font-medium" style={{ color: 'var(--text)' }}>{p.nom}{p.sans_stock && <span className="text-xs ml-1" style={{ color: 'var(--text-3)' }}>(prestation)</span>}</td>
                 <td className="table-td text-right whitespace-nowrap">{formatFCFA(p.prix_unitaire)}</td>
                 <td className="table-td text-right">{p.sans_stock ? '—' : p.seuil_alerte || '—'}</td>
                 <td className="table-td text-xs">{p.actif ? 'Actif' : 'Masqué'}</td>
-                <td className="table-td"><button className="text-xs px-2 py-1 rounded border hover:opacity-70" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }} onClick={() => setFormProduit({ ...p, prix_unitaire: String(p.prix_unitaire), seuil_alerte: String(p.seuil_alerte) })}>✏️ Modifier</button></td>
-              </tr>))}
+                <td className="table-td"><button className="text-xs px-2 py-1 rounded border hover:opacity-70" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }} onClick={() => setFormProduit({ ...p, prix_unitaire: String(p.prix_unitaire), seuil_alerte: String(p.seuil_alerte) })}>✏️ Modifier</button> <button className="text-xs px-2 py-1 rounded border hover:opacity-70 ml-1" style={{ borderColor: 'var(--border)', color: '#C7391E' }} onClick={() => supprimerProduit(p)} title="Supprimer le produit">🗑</button></td>
+              </tr></Fragment>))}
           </tbody></table></div></div>
       )}
       </>)}
@@ -360,6 +393,9 @@ export default function StockPage() {
                 <div><label className="label">Catégorie</label><select className="input" value={formProduit.categorie} onChange={majP('categorie')}>{CATEGORIES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
                 <div><label className="label">Prix unitaire (FCFA)</label><input className="input" type="number" inputMode="numeric" min="0" value={formProduit.prix_unitaire} onChange={majP('prix_unitaire')} /></div>
               </div>
+              <div><label className="label">Sous-catégorie (pour ranger : Bières, Vins, Volailles…)</label>
+                <input className="input" list="sous-categories" value={formProduit.sous_categorie || ''} onChange={majP('sous_categorie')} placeholder="Choisir ou écrire une nouvelle" />
+                <datalist id="sous-categories">{sousCategories.map(c => <option key={c} value={c} />)}</datalist></div>
               <div><label className="label">Alerte quand le stock est ≤ (0 = pas d'alerte)</label><input className="input" type="number" inputMode="numeric" min="0" value={formProduit.seuil_alerte} onChange={majP('seuil_alerte')} /></div>
               <label className="flex items-center gap-2 text-sm" style={{ color: 'var(--text-2)' }}><input type="checkbox" checked={!!formProduit.sans_stock} onChange={majP('sans_stock')} /> Prestation sans stock (ex. piscine) : on compte seulement les ventes</label>
               {formProduit.id && <label className="flex items-center gap-2 text-sm" style={{ color: 'var(--text-2)' }}><input type="checkbox" checked={formProduit.actif !== false} onChange={majP('actif')} /> Produit actif (décochez pour le masquer des fiches)</label>}
