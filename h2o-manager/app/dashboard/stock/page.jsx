@@ -134,6 +134,8 @@ export default function StockPage() {
     charger()
   }
 
+  const ouvrirModifProduit = (p) => { setErreur(''); setFormProduit({ ...p, sous_categorie: p.sous_categorie || '', prix_unitaire: String(p.prix_unitaire ?? 0), seuil_alerte: String(p.seuil_alerte ?? 0) }) }
+
   async function supprimerProduit(p) {
     const nb = mouvements.filter(m => m.produit_id === p.id).length
     const msg = nb > 0
@@ -154,7 +156,7 @@ export default function StockPage() {
       ? await supabase.from('stock_produits').update(payload).eq('id', f.id)
       : await supabase.from('stock_produits').insert([{ ...payload, ordre: (produits.filter(p => p.categorie === f.categorie).length + 1) * 10 }])
     setSaving(false)
-    if (error) { setErreur(error.message); return }
+    if (error) { setErreur(/sous_categorie/i.test(error.message) ? "Exécutez le SQL « 20261201b_stock_sous_categories » dans Supabase pour activer les sous-catégories." : error.message); return }
     setFormProduit(null); charger()
   }
 
@@ -262,7 +264,7 @@ export default function StockPage() {
                 <Fragment key={p.id}>
                 {premierDuGroupe(produitsCat, idx) && enteteGroupe(p, 10)}
                 <tr className="border-t" style={{ borderColor: 'var(--border-2)' }}>
-                  <td className="table-td font-medium" style={{ color: 'var(--text)' }}>{p.nom} {bas && <span className="badge bg-amber-100 text-amber-800 ml-1">Stock bas</span>}{p.sans_stock && <span className="text-xs ml-1" style={{ color: 'var(--text-3)' }}>(prestation)</span>}</td>
+                  <td className="table-td font-medium" style={{ color: 'var(--text)' }}><button type="button" className="text-left hover:underline" title="Modifier le produit" onClick={() => ouvrirModifProduit(p)}>{p.nom}</button> {bas && <span className="badge bg-amber-100 text-amber-800 ml-1">Stock bas</span>}{p.sans_stock && <span className="text-xs ml-1" style={{ color: 'var(--text-3)' }}>(prestation)</span>}</td>
                   <td className="table-td text-right">{p.sans_stock ? '—' : x.debut}</td>
                   <td className="table-td text-right">{p.sans_stock ? '—' : x.entrees}</td>
                   <td className="table-td text-right">{p.sans_stock ? '—' : x.dispo}</td>
@@ -273,7 +275,8 @@ export default function StockPage() {
                   <td className="table-td text-right whitespace-nowrap font-semibold">{formatFCFA(x.montant)}</td>
                   <td className="table-td whitespace-nowrap">
                     {!p.sans_stock && <button className="text-xs px-2 py-1 rounded border mr-1 hover:opacity-70" style={{ borderColor: 'var(--border)', color: '#16A34A' }} onClick={() => setSaisie({ produit: p, type: 'entree', quantite: '', date: aujourdhui(), note: '' })}>+ Entrée</button>}
-                    <button className="text-xs px-2 py-1 rounded border hover:opacity-70" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }} onClick={() => setSaisie({ produit: p, type: 'sortie', quantite: '', date: aujourdhui(), note: '' })}>− Sortie</button>
+                    <button className="text-xs px-2 py-1 rounded border mr-1 hover:opacity-70" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }} onClick={() => setSaisie({ produit: p, type: 'sortie', quantite: '', date: aujourdhui(), note: '' })}>− Sortie</button>
+                  <button className="text-xs px-2 py-1 rounded border hover:opacity-70" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }} onClick={() => ouvrirModifProduit(p)} title="Modifier le produit">✏️</button>
                   </td>
                 </tr></Fragment>) })}
             {produitsCat.length > 0 && <tr className="border-t-2 font-bold" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-2)' }}>
@@ -351,11 +354,11 @@ export default function StockPage() {
               <Fragment key={p.id}>
               {premierDuGroupe(produitsCatTous, idx) && enteteGroupe(p, 5)}
               <tr className="border-t" style={{ borderColor: 'var(--border-2)', opacity: p.actif ? 1 : 0.5 }}>
-                <td className="table-td font-medium" style={{ color: 'var(--text)' }}>{p.nom}{p.sans_stock && <span className="text-xs ml-1" style={{ color: 'var(--text-3)' }}>(prestation)</span>}</td>
+                <td className="table-td font-medium" style={{ color: 'var(--text)' }}><button type="button" className="text-left hover:underline" onClick={() => ouvrirModifProduit(p)}>{p.nom}</button>{p.sans_stock && <span className="text-xs ml-1" style={{ color: 'var(--text-3)' }}>(prestation)</span>}</td>
                 <td className="table-td text-right whitespace-nowrap">{formatFCFA(p.prix_unitaire)}</td>
                 <td className="table-td text-right">{p.sans_stock ? '—' : p.seuil_alerte || '—'}</td>
                 <td className="table-td text-xs">{p.actif ? 'Actif' : 'Masqué'}</td>
-                <td className="table-td"><button className="text-xs px-2 py-1 rounded border hover:opacity-70" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }} onClick={() => setFormProduit({ ...p, prix_unitaire: String(p.prix_unitaire), seuil_alerte: String(p.seuil_alerte) })}>✏️ Modifier</button> <button className="text-xs px-2 py-1 rounded border hover:opacity-70 ml-1" style={{ borderColor: 'var(--border)', color: '#C7391E' }} onClick={() => supprimerProduit(p)} title="Supprimer le produit">🗑</button></td>
+                <td className="table-td"><button className="text-xs px-2 py-1 rounded border hover:opacity-70" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }} onClick={() => ouvrirModifProduit(p)}>✏️ Modifier</button> <button className="text-xs px-2 py-1 rounded border hover:opacity-70 ml-1" style={{ borderColor: 'var(--border)', color: '#C7391E' }} onClick={() => supprimerProduit(p)} title="Supprimer le produit">🗑</button></td>
               </tr></Fragment>))}
           </tbody></table></div></div>
       )}
@@ -401,7 +404,7 @@ export default function StockPage() {
               {formProduit.id && <label className="flex items-center gap-2 text-sm" style={{ color: 'var(--text-2)' }}><input type="checkbox" checked={formProduit.actif !== false} onChange={majP('actif')} /> Produit actif (décochez pour le masquer des fiches)</label>}
               {erreur && <p className="text-sm" style={{ color: '#DC2626' }}>{erreur}</p>}
             </div>
-            <div className="flex justify-end gap-2 mt-5"><button className="btn-secondary" onClick={() => { setFormProduit(null); setErreur('') }}>Annuler</button>
+            <div className="flex justify-end gap-2 mt-5">{formProduit.id && <button className="btn-secondary mr-auto" style={{ color: '#C7391E' }} onClick={() => { const p = formProduit; setFormProduit(null); supprimerProduit(p) }}>🗑 Supprimer</button>}<button className="btn-secondary" onClick={() => { setFormProduit(null); setErreur('') }}>Annuler</button>
               <button className="btn-primary" onClick={enregistrerProduit} disabled={saving}>{saving ? 'Enregistrement…' : 'Enregistrer'}</button></div>
           </div>
         </div>
