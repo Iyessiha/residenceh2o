@@ -1,12 +1,18 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   experimental: {
-    serverComponentsExternalPackages: ['@react-pdf/renderer', 'pdfkit', 'qrcode-generator'],
+    serverComponentsExternalPackages: ['@react-pdf/renderer', 'pdfkit', 'qrcode-generator', 'exceljs'],
   },
   // pdfkit charge ses polices standard dynamiquement — les inclure dans le bundle Vercel
   outputFileTracingIncludes: {
     // Route dynamique /api/factures/[id]/pdf : le glob couvre le segment [id]
     '/api/factures/**': [
+      './node_modules/pdfkit/js/standard-fonts/**/*',
+      './node_modules/pdfkit/js/font/**/*',
+      './public/logo-facture.png',
+    ],
+    // Fiche de point de gestion (rapports) : mêmes polices et même logo
+    '/api/rapports/**': [
       './node_modules/pdfkit/js/standard-fonts/**/*',
       './node_modules/pdfkit/js/font/**/*',
       './public/logo-facture.png',

@@ -25,6 +25,8 @@ export const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.g
 
 // Bornes d'une période en heure locale : { debut: Date|null, fin: Date|null } (fin exclue)
 export function bornesPeriode(periode, ref = new Date()) {
+  // Période libre : { debut: Date, fin: Date } (fin exclue)
+  if (periode && typeof periode === 'object') return { debut: periode.debut, fin: periode.fin }
   const j = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate())
   const y = j.getFullYear(), m = j.getMonth()
   switch (periode) {

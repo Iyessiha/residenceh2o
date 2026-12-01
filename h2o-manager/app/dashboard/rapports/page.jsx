@@ -1,202 +1,289 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase'
 import { formatFCFA } from '@/lib/utils'
-import { chargerFinances, bornesPeriode, SOURCES as SOURCES_CA } from '@/lib/finance'
+import { useRole, estGestion } from '@/lib/useRole'
+import { ymd } from '@/lib/finance'
+import { construireRapport, raccourcisPeriode, resumeTexte, fmtDate } from '@/lib/rapport'
+
+const TYPES_EVT = { mariage: 'Mariage', anniversaire: 'Anniversaire', bapteme: 'Baptême', seminaire: 'Séminaire', fete_privee: 'Fête privée', autre: 'Autre' }
+const COULEURS = ['#D98A3A', '#1C6E70', '#8A6B46', '#7FB8B5', '#B86F28']
+
+const parse = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d) }
+
+function Evolution({ valeur, inverse = false }) {
+  if (valeur == null) return <span className="text-xs" style={{ color: 'var(--text-3)' }}>pas de comparaison</span>
+  const bon = inverse ? valeur <= 0 : valeur >= 0
+  return <span className="text-xs font-semibold" style={{ color: bon ? '#2F7A52' : '#A3442E' }}>{valeur > 0 ? '▲ +' : valeur < 0 ? '▼ ' : '= '}{valeur} % <span className="font-normal" style={{ color: 'var(--text-3)' }}>vs période précédente</span></span>
+}
+
+function Carte({ label, valeur, children, couleur }) {
+  return (
+    <div className="card p-4">
+      <p className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: 'var(--text-3)' }}>{label}</p>
+      <p className="text-xl font-bold" style={{ color: couleur || 'var(--text)' }}>{valeur}</p>
+      {children && <div className="mt-1">{children}</div>}
+    </div>
+  )
+}
+
+const Titre = ({ children, droite }) => (
+  <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+    <h2 className="font-semibold" style={{ color: 'var(--text)' }}>{children}</h2>{droite}
+  </div>
+)
 
 export default function Rapports() {
   const supabase = createClient()
-  const [data, setData] = useState(null)
+  const role = useRole()
+  const gestion = estGestion(role)
+
+  const raccourcis = useMemo(() => raccourcisPeriode(), [])
+  const parDefaut = new Date().getDate() <= 10 ? 'mois_prec' : 'mois'   // le point se fait vers le 5 : il porte sur le mois écoulé
+  const [choix, setChoix] = useState(parDefaut)
+  const [du, setDu] = useState(ymd(raccourcis[parDefaut].debut))
+  const [au, setAu] = useState(ymd(new Date(raccourcis[parDefaut].finEx.getFullYear(), raccourcis[parDefaut].finEx.getMonth(), raccourcis[parDefaut].finEx.getDate() - 1)))
+  const [notes, setNotes] = useState('')
+  const [rapport, setRapport] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [periode, setPeriode] = useState('mois') // mois | trimestre | annee
+  const [erreur, setErreur] = useState('')
+  const [export_, setExport] = useState(null)   // 'pdf' | 'xlsx' | 'partage'
+  const [copie, setCopie] = useState(false)
+  const jeton = useRef(0)
+  const [peutPartager, setPeutPartager] = useState(false)
+  useEffect(() => { setPeutPartager(typeof navigator !== 'undefined' && !!navigator.canShare && !!navigator.share) }, [])
 
-  useEffect(() => { load() }, [periode])
-
-  async function load() {
-    setLoading(true)
-    const from = bornesPeriode(periode).debut.toISOString()
-
-    const [resvRes, duplexRes, evtRes, fin] = await Promise.all([
-      supabase.from('reservations').select('statut, montant_total, date_arrivee, date_depart, duplex_id, demarcheur_id, commission_montant, commission_statut').gte('created_at', from),
-      supabase.from('duplexes').select('code, statut'),
-      supabase.from('evenements').select('statut, montant_devis').gte('date_evenement', from),
-      chargerFinances(supabase, periode),
-    ])
-
-    const reservations = resvRes.data || []
-    const duplexes = duplexRes.data || []
-    const evenements = evtRes.data || []
-
-    // Chiffre d'affaires et encaissements : mêmes règles que le tableau de bord (lib/finance)
-    const revenuTotal = fin.total.ca
-    const encaisseTotal = fin.total.encaisse
-    const revenuSejour = fin.parSource.hebergement.ca
-    const revenuEvenement = fin.parSource.evenements.ca
-    const totalDuplexes = duplexes.length || 1
-    const occupes = duplexes.filter(d => d.statut === 'occupe').length
-
-    const nbSejours = reservations.filter(r => ['confirme', 'en_sejour', 'cloture'].includes(r.statut)).length
-    const nbEvenements = evenements.filter(e => ['confirme', 'termine'].includes(e.statut)).length
-
-    const durations = reservations
-      .filter(r => r.date_arrivee && r.date_depart)
-      .map(r => (new Date(r.date_depart) - new Date(r.date_arrivee)) / 86400000)
-    const avgDuration = durations.length ? (durations.reduce((s, d) => s + d, 0) / durations.length).toFixed(1) : '—'
-
-    // Occupation par duplex
-    const byDuplex = {}
-    duplexes.forEach(d => { byDuplex[d.code] = 0 })
-    reservations.filter(r => r.duplex_id).forEach(r => {
-      if (byDuplex[r.duplex_id] !== undefined) byDuplex[r.duplex_id]++
-      else byDuplex[r.duplex_id] = 1
-    })
-
-    // Commissions des démarcheurs : prestataires, donc une charge de la période
-    const avecDemarcheur = reservations.filter(r => r.demarcheur_id)
-    const commissionsTotal = avecDemarcheur.reduce((s, r) => s + (r.commission_montant || 0), 0)
-    const commissionsVersees = avecDemarcheur.filter(r => r.commission_statut === 'payee').reduce((s, r) => s + (r.commission_montant || 0), 0)
-    const commissions = {
-      total: commissionsTotal,
-      versees: commissionsVersees,
-      dues: commissionsTotal - commissionsVersees,
-      nb: avecDemarcheur.length,
-      net: encaisseTotal - commissionsTotal,
-    }
-
-    setData({ fin, revenuTotal, encaisseTotal, revenuSejour, revenuEvenement, totalDuplexes, occupes, nbSejours, nbEvenements, avgDuration, byDuplex, commissions })
-    setLoading(false)
+  function choisir(cle) {
+    const r = raccourcis[cle]
+    setChoix(cle)
+    setDu(ymd(r.debut))
+    setAu(ymd(new Date(r.finEx.getFullYear(), r.finEx.getMonth(), r.finEx.getDate() - 1)))
+  }
+  const libelle = (cle) => {
+    const r = raccourcis[cle]
+    if (cle !== 'depuis_5') return r.label
+    return `Du ${fmtDate(r.debut).slice(0, 5)} au ${fmtDate(new Date(r.finEx.getFullYear(), r.finEx.getMonth(), r.finEx.getDate() - 1)).slice(0, 5)}`
   }
 
-  const PERIODE_LABELS = { mois: 'Ce mois', trimestre: '3 mois', annee: 'Cette année' }
+  const charger = useCallback(async () => {
+    if (role === undefined) return
+    if (!du || !au) return
+    if (du > au) { setErreur('La date de début doit être avant la date de fin.'); return }
+    const n = ++jeton.current
+    setLoading(true); setErreur('')
+    try {
+      const fin = parse(au)
+      const r = await construireRapport(supabase, { debut: parse(du), finEx: new Date(fin.getFullYear(), fin.getMonth(), fin.getDate() + 1), gestion })
+      if (n === jeton.current) setRapport(r)
+    } catch (e) {
+      if (n === jeton.current) setErreur(e.message || 'Impossible de charger le rapport')
+    }
+    if (n === jeton.current) setLoading(false)
+  }, [du, au, gestion, role])
+  useEffect(() => { charger() }, [charger])
+
+  // Les remarques saisies suivent le rapport sans le recalculer
+  const rapportFinal = rapport ? { ...rapport, meta: { ...rapport.meta, notes: notes.trim() } } : null
+
+  async function telecharger(format) {
+    if (!rapportFinal) return null
+    const res = await fetch(`/api/rapports/${format}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rapport: rapportFinal }) })
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Échec de la génération')
+    return res.blob()
+  }
+  const nomFichier = (ext) => `point-gestion-${rapportFinal.meta.debut}-${rapportFinal.meta.fin}.${ext}`
+  function enregistrer(blob, nom) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nom
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 15000)
+  }
+  async function exporter(format) {
+    setExport(format); setErreur('')
+    try { enregistrer(await telecharger(format), nomFichier(format)) } catch (e) { setErreur(e.message) }
+    setExport(null)
+  }
+  async function partager() {
+    setExport('partage'); setErreur('')
+    try {
+      const blob = await telecharger('pdf')
+      const fichier = new File([blob], nomFichier('pdf'), { type: 'application/pdf' })
+      if (navigator.canShare?.({ files: [fichier] })) await navigator.share({ files: [fichier], title: 'Point de gestion — Les Résidences H2O', text: resumeTexte(rapportFinal) })
+      else enregistrer(blob, nomFichier('pdf'))
+    } catch (e) { if (e?.name !== 'AbortError') setErreur(e.message) }
+    setExport(null)
+  }
+  async function copierResume() {
+    try { await navigator.clipboard.writeText(resumeTexte(rapportFinal)); setCopie(true); setTimeout(() => setCopie(false), 2500) }
+    catch { window.prompt('Copiez ce résumé :', resumeTexte(rapportFinal)) }
+  }
+
+  const sy = rapport?.synthese
+  const maxActivite = rapport ? Math.max(1, ...rapport.activites.map(a => a.ca)) : 1
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-bold text-gray-900">Rapports & Analytics</h1>
-        <div className="flex gap-2">
-          {Object.entries(PERIODE_LABELS).map(([v, l]) => (
-            <button key={v} onClick={() => setPeriode(v)}
-              className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${periode === v ? 'bg-teal-600 text-white' : 'bg-white text-gray-600 border hover:bg-gray-50'}`}>
-              {l}
-            </button>
-          ))}
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
+        <div>
+          <h1 className="text-2xl font-bold" style={{ color: 'var(--text)' }}>Rapports & Analytics</h1>
+          <p className="text-sm mt-0.5" style={{ color: 'var(--text-3)' }}>Choisissez une période, puis envoyez la fiche de point à la direction</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn-primary" onClick={() => exporter('pdf')} disabled={!rapportFinal || loading || !!export_}>{export_ === 'pdf' ? 'Génération…' : '📄 Fiche PDF'}</button>
+          <button className="btn-secondary" onClick={() => exporter('xlsx')} disabled={!rapportFinal || loading || !!export_}>{export_ === 'xlsx' ? 'Génération…' : '📊 Excel'}</button>
+          <button className="btn-secondary" onClick={copierResume} disabled={!rapportFinal || loading}>{copie ? '✓ Copié' : '💬 Copier le résumé'}</button>
+          {peutPartager && <button className="btn-secondary" onClick={partager} disabled={!rapportFinal || loading || !!export_}>{export_ === 'partage' ? 'Préparation…' : '↗ Partager'}</button>}
         </div>
       </div>
 
-      {loading ? (
-        <div className="text-center text-gray-400 py-16">Chargement des données...</div>
-      ) : !data ? null : (
-        <>
-          {/* KPI grid */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-            <div className="card p-5">
-              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">Chiffre d'affaires</p>
-              <p className="text-2xl font-bold text-green-600">{formatFCFA(data.revenuTotal)}</p>
-              <p className="text-xs text-gray-400 mt-1">{PERIODE_LABELS[periode]} · encaissé {formatFCFA(data.encaisseTotal)}</p>
-            </div>
-            <div className="card p-5">
-              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">Taux d'occupation</p>
-              <p className="text-2xl font-bold text-teal-600">{data.totalDuplexes ? Math.round((data.occupes / data.totalDuplexes) * 100) : 0}%</p>
-              <p className="text-xs text-gray-400 mt-1">{data.occupes}/{data.totalDuplexes} duplexes</p>
-            </div>
-            <div className="card p-5">
-              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">Séjours</p>
-              <p className="text-2xl font-bold text-blue-600">{data.nbSejours}</p>
-              <p className="text-xs text-gray-400 mt-1">Durée moy. {data.avgDuration} nuits</p>
-            </div>
-            <div className="card p-5">
-              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">Événements</p>
-              <p className="text-2xl font-bold text-purple-600">{data.nbEvenements}</p>
-              <p className="text-xs text-gray-400 mt-1">{formatFCFA(data.revenuEvenement)}</p>
-            </div>
+      {/* Choix de la période */}
+      <div className="card p-4 mb-5">
+        <div className="flex flex-wrap items-center gap-2 mb-3">
+          {Object.keys(raccourcis).map(cle => (
+            <button key={cle} onClick={() => choisir(cle)}
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${choix === cle ? 'text-white' : 'border hover:opacity-80'}`}
+              style={choix === cle ? { backgroundColor: '#0C3A3D' } : { backgroundColor: 'var(--bg)', color: 'var(--text-2)', borderColor: 'var(--border)' }}>
+              {libelle(cle)}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <div><label className="label">Du</label><input type="date" className="input" value={du} max={au} onChange={e => { setDu(e.target.value); setChoix('perso') }} /></div>
+          <div><label className="label">Au (inclus)</label><input type="date" className="input" value={au} min={du} onChange={e => { setAu(e.target.value); setChoix('perso') }} /></div>
+          {rapport && <p className="text-sm pb-2" style={{ color: 'var(--text-3)' }}>{rapport.meta.jours} jour{rapport.meta.jours > 1 ? 's' : ''} · comparé au {fmtDate(rapport.meta.precedente.debut)} → {fmtDate(rapport.meta.precedente.fin)}</p>}
+        </div>
+      </div>
+
+      {erreur && <p className="text-sm mb-4 p-3 rounded-lg" style={{ color: '#B91C1C', backgroundColor: '#FEF2F2' }}>{erreur}</p>}
+      {rapport?.avertissement && <p className="text-sm mb-4 p-3 rounded-lg" style={{ color: '#92400E', backgroundColor: '#FFFBEB' }}>Certaines données n'ont pas pu être lues : {rapport.avertissement}</p>}
+
+      {loading && !rapport ? <p className="text-center py-16" style={{ color: 'var(--text-3)' }}>Chargement des données…</p> : !rapport ? null : (
+        <div style={{ opacity: loading ? 0.55 : 1, transition: 'opacity .15s' }}>
+          {/* Synthèse */}
+          <div className={`grid grid-cols-2 gap-4 mb-4 ${gestion ? 'lg:grid-cols-3' : 'lg:grid-cols-3'}`}>
+            <Carte label="Chiffre d'affaires" valeur={formatFCFA(sy.ca)}><Evolution valeur={sy.evolution.ca} /></Carte>
+            <Carte label="Encaissé" valeur={formatFCFA(sy.encaisse)} couleur="#2F7A52"><Evolution valeur={sy.evolution.encaisse} /></Carte>
+            <Carte label="Reste à encaisser" valeur={formatFCFA(sy.reste)} couleur={sy.reste > 0 ? '#A3442E' : undefined}><span className="text-xs" style={{ color: 'var(--text-3)' }}>sur la période</span></Carte>
+            {gestion && sy.depenses != null && (<>
+              <Carte label="Dépenses" valeur={formatFCFA(sy.depenses)} couleur="#A3442E"><Evolution valeur={sy.evolution.depenses} inverse /></Carte>
+              <Carte label="Autres recettes" valeur={formatFCFA(sy.autresRecettes)}><span className="text-xs" style={{ color: 'var(--text-3)' }}>hors activités</span></Carte>
+              <Carte label="Résultat de la période" valeur={formatFCFA(sy.resultat)} couleur={sy.resultat >= 0 ? '#2F7A52' : '#A3442E'}><span className="text-xs" style={{ color: 'var(--text-3)' }}>encaissé + autres recettes − dépenses</span></Carte>
+            </>)}
           </div>
 
-          {/* Revenue breakdown */}
-          <div className="grid lg:grid-cols-2 gap-6 mb-6">
-            <div className="card p-6">
-              <h3 className="font-semibold text-gray-800 mb-4">Répartition du chiffre d'affaires</h3>
-              <div className="space-y-3">
-                {[
-                  ...SOURCES_CA.map((src, i) => ({
-                    label: `${src.icone} ${src.label}`,
-                    value: data.fin.parSource[src.cle].ca,
-                    color: ['bg-orange-400', 'bg-pink-400', 'bg-teal-500', 'bg-purple-500', 'bg-gray-300'][i],
-                  })),
-                ].map(item => {
-                  const pct = data.revenuTotal ? Math.round((item.value / data.revenuTotal) * 100) : 0
-                  return (
-                    <div key={item.label}>
-                      <div className="flex justify-between text-sm mb-1">
-                        <span className="text-gray-600">{item.label}</span>
-                        <span className="font-semibold">{formatFCFA(item.value)} ({pct}%)</span>
-                      </div>
-                      <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                        <div className={`h-full ${item.color} rounded-full`} style={{ width: `${pct}%` }} />
-                      </div>
-                    </div>
-                  )
-                })}
+          {/* Activités */}
+          <div className="card p-5 mb-4">
+            <Titre>Chiffre d'affaires par activité</Titre>
+            <div className="overflow-x-auto"><table className="w-full">
+              <thead><tr><th className="table-th">Activité</th><th className="table-th text-right">Nb</th><th className="table-th text-right">Chiffre d'aff.</th><th className="table-th text-right">Part</th><th className="table-th text-right">Encaissé</th><th className="table-th text-right">Reste</th></tr></thead>
+              <tbody>
+                {rapport.activites.map((a, i) => (
+                  <tr key={a.label} className="border-t" style={{ borderColor: 'var(--border-2)' }}>
+                    <td className="table-td font-medium" style={{ color: 'var(--text)' }}>
+                      <span className="inline-block w-2.5 h-2.5 rounded-full mr-2" style={{ backgroundColor: COULEURS[i] }} />{a.label}
+                      <div className="h-1.5 rounded-full mt-1.5 max-w-[180px]" style={{ backgroundColor: 'var(--bg-2)' }}><div className="h-full rounded-full" style={{ width: `${(a.ca / maxActivite) * 100}%`, backgroundColor: COULEURS[i] }} /></div>
+                    </td>
+                    <td className="table-td text-right">{a.nb}</td>
+                    <td className="table-td text-right whitespace-nowrap font-semibold">{formatFCFA(a.ca)}</td>
+                    <td className="table-td text-right">{a.pct} %</td>
+                    <td className="table-td text-right whitespace-nowrap" style={{ color: '#2F7A52' }}>{formatFCFA(a.encaisse)}</td>
+                    <td className="table-td text-right whitespace-nowrap" style={{ color: a.reste > 0 ? '#A3442E' : 'var(--text-3)' }}>{formatFCFA(a.reste)}</td>
+                  </tr>))}
+                <tr className="border-t-2 font-bold" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-2)' }}>
+                  <td className="table-td">TOTAL</td><td className="table-td text-right">{rapport.activites.reduce((t, a) => t + a.nb, 0)}</td>
+                  <td className="table-td text-right whitespace-nowrap">{formatFCFA(sy.ca)}</td><td className="table-td text-right">100 %</td>
+                  <td className="table-td text-right whitespace-nowrap">{formatFCFA(sy.encaisse)}</td><td className="table-td text-right whitespace-nowrap">{formatFCFA(sy.reste)}</td>
+                </tr>
+              </tbody></table></div>
+            <p className="text-xs mt-2" style={{ color: 'var(--text-3)' }}>Hébergement et événements sont comptés à la date d'arrivée / de l'événement ; restaurant et boutique à la date de la commande / vente.</p>
+          </div>
+
+          <div className="grid lg:grid-cols-2 gap-4 mb-4">
+            {/* Hébergement */}
+            <div className="card p-5">
+              <Titre>Hébergement</Titre>
+              <div className="grid grid-cols-2 gap-3 mb-3">
+                <div><p className="text-xs uppercase tracking-wide" style={{ color: 'var(--text-3)' }}>Séjours</p><p className="text-lg font-bold" style={{ color: 'var(--text)' }}>{rapport.hebergement.nbSejours}</p><p className="text-xs" style={{ color: 'var(--text-3)' }}>{rapport.hebergement.dureeMoyenne != null ? `durée moy. ${rapport.hebergement.dureeMoyenne} nuits` : '—'}</p></div>
+                <div><p className="text-xs uppercase tracking-wide" style={{ color: 'var(--text-3)' }}>Nuitées</p><p className="text-lg font-bold" style={{ color: 'var(--text)' }}>{rapport.hebergement.nuitees}</p></div>
+                <div><p className="text-xs uppercase tracking-wide" style={{ color: 'var(--text-3)' }}>Occupation villas</p><p className="text-lg font-bold" style={{ color: '#1C6E70' }}>{rapport.hebergement.tauxVillas != null ? `${rapport.hebergement.tauxVillas} %` : '—'}</p><p className="text-xs" style={{ color: 'var(--text-3)' }}>{rapport.hebergement.nbVillas} villa(s)</p></div>
+                {rapport.hebergement.nbChambres > 0 && <div><p className="text-xs uppercase tracking-wide" style={{ color: 'var(--text-3)' }}>Occupation chambres</p><p className="text-lg font-bold" style={{ color: '#1C6E70' }}>{rapport.hebergement.tauxChambres != null ? `${rapport.hebergement.tauxChambres} %` : '—'}</p><p className="text-xs" style={{ color: 'var(--text-3)' }}>{rapport.hebergement.nbChambres} chambre(s)</p></div>}
               </div>
+              {rapport.hebergement.parUnite.length > 0 && (
+                <table className="w-full"><thead><tr><th className="table-th">Logement</th><th className="table-th text-right">Séjours</th><th className="table-th text-right">Nuitées</th></tr></thead>
+                  <tbody>{rapport.hebergement.parUnite.map(u => <tr key={u.nom} className="border-t" style={{ borderColor: 'var(--border-2)' }}><td className="table-td font-medium" style={{ color: 'var(--text)' }}>{u.nom}</td><td className="table-td text-right">{u.sejours}</td><td className="table-td text-right">{u.nuitees}</td></tr>)}</tbody></table>
+              )}
             </div>
 
-            <div className="card p-6">
-              <h3 className="font-semibold text-gray-800 mb-4">Réservations par duplex</h3>
-              {Object.keys(data.byDuplex).length === 0 ? (
-                <p className="text-gray-400 text-sm">Aucune donnée sur la période</p>
-              ) : (
-                <div className="space-y-3">
-                  {Object.entries(data.byDuplex).sort((a, b) => b[1] - a[1]).map(([code, count]) => {
-                    const max = Math.max(...Object.values(data.byDuplex)) || 1
-                    return (
-                      <div key={code}>
-                        <div className="flex justify-between text-sm mb-1">
-                          <span className="text-gray-600 font-medium">{code}</span>
-                          <span className="font-semibold">{count} réservation{count > 1 ? 's' : ''}</span>
-                        </div>
-                        <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                          <div className="h-full bg-teal-500 rounded-full" style={{ width: `${(count / max) * 100}%` }} />
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
+            {/* Restaurant */}
+            <div className="card p-5">
+              <Titre>Restaurant & Bar</Titre>
+              <div className="grid grid-cols-3 gap-3 mb-3">
+                <div><p className="text-xs uppercase tracking-wide" style={{ color: 'var(--text-3)' }}>Commandes</p><p className="text-lg font-bold" style={{ color: 'var(--text)' }}>{rapport.restaurant.nbCommandes}</p></div>
+                <div><p className="text-xs uppercase tracking-wide" style={{ color: 'var(--text-3)' }}>Chiffre d'aff.</p><p className="text-lg font-bold" style={{ color: 'var(--text)' }}>{formatFCFA(rapport.restaurant.ca)}</p></div>
+                <div><p className="text-xs uppercase tracking-wide" style={{ color: 'var(--text-3)' }}>Panier moyen</p><p className="text-lg font-bold" style={{ color: 'var(--text)' }}>{formatFCFA(rapport.restaurant.panierMoyen)}</p></div>
+              </div>
+              {rapport.restaurant.top.length === 0 ? <p className="text-sm" style={{ color: 'var(--text-3)' }}>Aucune commande sur la période.</p> : (
+                <table className="w-full"><thead><tr><th className="table-th">Articles les plus vendus</th><th className="table-th text-right">Qté</th><th className="table-th text-right">Montant</th></tr></thead>
+                  <tbody>{rapport.restaurant.top.map(a => <tr key={a.nom} className="border-t" style={{ borderColor: 'var(--border-2)' }}><td className="table-td font-medium" style={{ color: 'var(--text)' }}>{a.nom}</td><td className="table-td text-right">{a.qte}</td><td className="table-td text-right whitespace-nowrap">{formatFCFA(a.montant)}</td></tr>)}</tbody></table>
               )}
             </div>
           </div>
 
-          {/* Commissions démarcheurs */}
-          <div className="card p-6 mb-6">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <h3 className="font-semibold text-gray-800">Commissions démarcheurs</h3>
-              <span className="text-xs text-gray-400">{data.commissions.nb} réservation{data.commissions.nb > 1 ? 's' : ''} apportée{data.commissions.nb > 1 ? 's' : ''}</span>
+          {rapport.evenements.length > 0 && (
+            <div className="card p-5 mb-4">
+              <Titre>Événements ({rapport.evenements.length})</Titre>
+              <div className="overflow-x-auto"><table className="w-full">
+                <thead><tr><th className="table-th">Date</th><th className="table-th">Client</th><th className="table-th">Type</th><th className="table-th text-right">Devis</th><th className="table-th text-right">Reçu</th><th className="table-th text-right">Reste</th></tr></thead>
+                <tbody>{rapport.evenements.map((e, i) => (
+                  <tr key={i} className="border-t" style={{ borderColor: 'var(--border-2)' }}>
+                    <td className="table-td whitespace-nowrap">{fmtDate(e.date)}</td><td className="table-td font-medium" style={{ color: 'var(--text)' }}>{e.client}</td><td className="table-td text-xs">{TYPES_EVT[e.type] || e.type}</td>
+                    <td className="table-td text-right whitespace-nowrap">{formatFCFA(e.devis)}</td><td className="table-td text-right whitespace-nowrap" style={{ color: '#2F7A52' }}>{formatFCFA(e.acompte)}</td><td className="table-td text-right whitespace-nowrap" style={{ color: e.reste > 0 ? '#A3442E' : 'var(--text-3)' }}>{formatFCFA(e.reste)}</td>
+                  </tr>))}</tbody></table></div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-              <div>
-                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1">Commissions totales</p>
-                <p className="text-lg font-bold text-gray-900">{formatFCFA(data.commissions.total)}</p>
-              </div>
-              <div>
-                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1">Déjà versées</p>
-                <p className="text-lg font-bold text-green-600">{formatFCFA(data.commissions.versees)}</p>
-              </div>
-              <div>
-                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1">Restant à payer</p>
-                <p className="text-lg font-bold text-amber-700">{formatFCFA(data.commissions.dues)}</p>
-              </div>
-              <div>
-                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1">Revenu net après commissions</p>
-                <p className="text-lg font-bold text-gray-900">{formatFCFA(data.commissions.net)}</p>
-              </div>
-            </div>
-            <p className="text-xs text-gray-400 mt-4">Le revenu net = montants encaissés sur la période (mêmes chiffres que le tableau de bord) − commissions des réservations créées sur la période.</p>
-          </div>
+          )}
 
-          {/* Export note */}
-          <div className="card p-4 flex items-center gap-3 text-sm text-gray-500 bg-gray-50">
-            <span className="text-xl">📊</span>
-            <p>Pour exporter ce rapport en PDF, utilisez la fonction d'impression de votre navigateur (Ctrl+P / Cmd+P) et choisissez "Enregistrer en PDF".</p>
+          {gestion && rapport.depenses && (
+            <div className="card p-5 mb-4">
+              <Titre droite={<span className="text-sm font-semibold" style={{ color: '#A3442E' }}>{formatFCFA(rapport.depenses.total)}</span>}>Dépenses par catégorie</Titre>
+              {rapport.depenses.parCategorie.length === 0 ? <p className="text-sm" style={{ color: 'var(--text-3)' }}>Aucune dépense enregistrée sur la période.</p> : (
+                <div className="space-y-2.5">{rapport.depenses.parCategorie.map(([cat, m]) => {
+                  const part = rapport.depenses.total ? Math.round((m / rapport.depenses.total) * 100) : 0
+                  return (<div key={cat}><div className="flex justify-between text-sm mb-1"><span style={{ color: 'var(--text-2)' }}>{cat}</span><span className="font-semibold">{formatFCFA(m)} ({part} %)</span></div>
+                    <div className="h-1.5 rounded-full" style={{ backgroundColor: 'var(--bg-2)' }}><div className="h-full rounded-full" style={{ width: `${part}%`, backgroundColor: '#A3442E' }} /></div></div>)
+                })}</div>
+              )}
+            </div>
+          )}
+
+          {rapport.commissions.nb > 0 && (
+            <div className="card p-5 mb-4">
+              <Titre droite={<span className="text-xs" style={{ color: 'var(--text-3)' }}>{rapport.commissions.nb} réservation(s) apportée(s)</span>}>Commissions démarcheurs</Titre>
+              <div className="grid grid-cols-3 gap-4">
+                <div><p className="text-xs uppercase tracking-wide" style={{ color: 'var(--text-3)' }}>Total</p><p className="font-bold">{formatFCFA(rapport.commissions.total)}</p></div>
+                <div><p className="text-xs uppercase tracking-wide" style={{ color: 'var(--text-3)' }}>Versées</p><p className="font-bold" style={{ color: '#2F7A52' }}>{formatFCFA(rapport.commissions.versees)}</p></div>
+                <div><p className="text-xs uppercase tracking-wide" style={{ color: 'var(--text-3)' }}>Restant à payer</p><p className="font-bold" style={{ color: '#A3442E' }}>{formatFCFA(rapport.commissions.dues)}</p></div>
+              </div>
+            </div>
+          )}
+
+          {rapport.creances.nb > 0 && (
+            <div className="card p-5 mb-4">
+              <Titre droite={<span className="text-sm font-semibold" style={{ color: '#A3442E' }}>{formatFCFA(rapport.creances.total)}</span>}>Factures à encaisser ({rapport.creances.nb})</Titre>
+              <div className="overflow-x-auto"><table className="w-full">
+                <thead><tr><th className="table-th">N°</th><th className="table-th">Client</th><th className="table-th text-right">Montant</th><th className="table-th text-right">Payé</th><th className="table-th text-right">Reste</th></tr></thead>
+                <tbody>{rapport.creances.lignes.map((f, i) => (
+                  <tr key={i} className="border-t" style={{ borderColor: 'var(--border-2)' }}>
+                    <td className="table-td text-xs whitespace-nowrap">{f.numero || '—'}</td><td className="table-td font-medium" style={{ color: 'var(--text)' }}>{f.client}</td>
+                    <td className="table-td text-right whitespace-nowrap">{formatFCFA(f.total)}</td><td className="table-td text-right whitespace-nowrap">{formatFCFA(f.paye)}</td><td className="table-td text-right whitespace-nowrap font-semibold" style={{ color: '#A3442E' }}>{formatFCFA(f.reste)}</td>
+                  </tr>))}</tbody></table></div>
+              <p className="text-xs mt-2" style={{ color: 'var(--text-3)' }}>Toutes périodes confondues{rapport.creances.nb > rapport.creances.lignes.length ? ` — les ${rapport.creances.lignes.length} plus importantes` : ''}.</p>
+            </div>
+          )}
+
+          {/* Remarques */}
+          <div className="card p-5">
+            <Titre>Remarques pour la direction</Titre>
+            <textarea className="input" rows={3} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Ex. : travaux de la piscine en novembre, 2 clients à relancer… Ce texte est ajouté à la fiche PDF, à l'Excel et au résumé." />
           </div>
-        </>
+        </div>
       )}
     </div>
   )
