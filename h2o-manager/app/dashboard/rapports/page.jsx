@@ -264,6 +264,32 @@ export default function Rapports() {
             </div>
           )}
 
+          {rapport.stock && (rapport.stock.aAjouter.length > 0 || rapport.stock.nbEcarts > 0) && (
+            <div className="card p-5 mb-4">
+              <Titre droite={<span className="text-xs" style={{ color: 'var(--text-3)' }}>{rapport.stock.aAjouter.length} à ajouter · {rapport.stock.ok} ok</span>}>Stock</Titre>
+              {rapport.stock.aAjouter.length > 0 && (<>
+                <p className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: 'var(--text-3)' }}>À réapprovisionner (état au {fmtDate(rapport.meta.fin)})</p>
+                <div className="overflow-x-auto mb-4"><table className="w-full">
+                  <thead><tr><th className="table-th">Produit</th><th className="table-th text-right">En stock</th><th className="table-th text-right">Seuil</th><th className="table-th text-right">Statut</th></tr></thead>
+                  <tbody>{rapport.stock.aAjouter.map((p, i) => (
+                    <tr key={i} className="border-t" style={{ borderColor: 'var(--border-2)' }}>
+                      <td className="table-td font-medium" style={{ color: 'var(--text)' }}>{p.nom}</td><td className="table-td text-right">{p.stock}</td>
+                      <td className="table-td text-right" style={{ color: 'var(--text-3)' }}>{p.seuil || '—'}</td><td className="table-td text-right font-semibold" style={{ color: '#A3442E' }}>À ajouter</td>
+                    </tr>))}</tbody></table></div>
+              </>)}
+              {rapport.stock.nbEcarts > 0 && (<>
+                <p className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: 'var(--text-3)' }}>Écarts constatés à l'inventaire ({rapport.stock.nbEcarts}) — {formatFCFA(rapport.stock.valeurEcarts)}</p>
+                <div className="overflow-x-auto"><table className="w-full">
+                  <thead><tr><th className="table-th">Produit</th><th className="table-th text-right">Compté</th><th className="table-th text-right">Théorique</th><th className="table-th text-right">Écart</th></tr></thead>
+                  <tbody>{rapport.stock.ecarts.map((e, i) => (
+                    <tr key={i} className="border-t" style={{ borderColor: 'var(--border-2)' }}>
+                      <td className="table-td font-medium" style={{ color: 'var(--text)' }}>{e.nom}</td><td className="table-td text-right">{e.compte}</td><td className="table-td text-right">{e.theorique}</td>
+                      <td className="table-td text-right font-semibold" style={{ color: e.ecart < 0 ? '#A3442E' : '#2F7A52' }}>{e.ecart > 0 ? '+' : ''}{e.ecart}</td>
+                    </tr>))}</tbody></table></div>
+              </>)}
+            </div>
+          )}
+
           {rapport.creances.nb > 0 && (
             <div className="card p-5 mb-4">
               <Titre droite={<span className="text-sm font-semibold" style={{ color: '#A3442E' }}>{formatFCFA(rapport.creances.total)}</span>}>Factures à encaisser ({rapport.creances.nb})</Titre>

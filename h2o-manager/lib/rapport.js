@@ -137,6 +137,8 @@ export async function construireRapport(supabase, { debut, finEx, gestion = fals
   })).filter(f => f.reste > 0).sort((a, b) => b.reste - a.reste)
   const creances = { nb: creancesToutes.length, total: creancesToutes.reduce((s, f) => s + f.reste, 0), lignes: creancesToutes.slice(0, 15) }
 
+  const stock = await chargerStock(supabase, dDebut, dFin)
+
   return {
     meta: {
       debut: dDebut, fin: ymd(new Date(finEx.getFullYear(), finEx.getMonth(), finEx.getDate() - 1)), jours,
@@ -146,8 +148,43 @@ export async function construireRapport(supabase, { debut, finEx, gestion = fals
     avertissement: fin.erreur || null,
     gestion, synthese, activites, hebergement, restaurant, evenements,
     depenses: gestion && treso && !treso.erreur ? { total: treso.depenses, nb: treso.nbDepenses, parCategorie: treso.parCategorie } : null,
-    commissions, creances,
+    commissions, creances, stock,
   }
+}
+
+
+// ── Stock : état à la fin de la période (produits à ajouter) + écarts constatés à l'inventaire
+async function chargerStock(supabase, dDebut, dFin) {
+  try {
+    const [pr, mv, inv] = await Promise.all([
+      supabase.from('stock_produits').select('id, nom, categorie, seuil_alerte, sans_stock, actif, ordre').eq('actif', true).order('ordre').limit(1000),
+      supabase.from('stock_mouvements').select('produit_id, type, quantite').lt('date', dFin).limit(50000),
+      supabase.from('stock_inventaires').select('id, date, categorie').gte('date', dDebut).lt('date', dFin).order('date').limit(200),
+    ])
+    if (pr.error || mv.error) return null
+    const niveau = {}
+    ;(mv.data || []).forEach(m => { niveau[m.produit_id] = (niveau[m.produit_id] || 0) + (m.type === 'entree' || m.type === 'ajustement' ? m.quantite : -m.quantite) })
+    const produits = (pr.data || []).filter(p => !p.sans_stock).map(p => {
+      const stock = Math.round((niveau[p.id] || 0) * 100) / 100, seuil = num(p.seuil_alerte)
+      return { nom: p.nom, categorie: p.categorie, stock, seuil, aAjouter: stock <= 0 || (seuil > 0 && stock <= seuil) }
+    })
+    let ecarts = []
+    const ids = (inv.data || []).map(i => i.id)
+    if (ids.length) {
+      const dateInv = Object.fromEntries((inv.data || []).map(i => [i.id, i.date]))
+      const l = await supabase.from('stock_inventaire_lignes').select('inventaire_id, produit_nom, theorique, compte, ecart, prix_unitaire').in('inventaire_id', ids).limit(5000)
+      ecarts = (l.data || []).filter(x => num(x.ecart) !== 0).map(x => ({
+        date: dateInv[x.inventaire_id], nom: x.produit_nom, theorique: num(x.theorique), compte: num(x.compte), ecart: num(x.ecart), valeur: num(x.ecart) * num(x.prix_unitaire),
+      })).sort((a, b) => a.valeur - b.valeur)
+    }
+    return {
+      nbProduits: produits.length,
+      aAjouter: produits.filter(p => p.aAjouter),
+      ok: produits.filter(p => !p.aAjouter).length,
+      ecarts: ecarts.slice(0, 30), nbEcarts: ecarts.length, valeurEcarts: ecarts.reduce((s, e) => s + e.valeur, 0),
+      inventaires: (inv.data || []).length,
+    }
+  } catch { return null }
 }
 
 const f = (n) => `${String(Math.round(num(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} FCFA`
@@ -170,6 +207,8 @@ export function resumeTexte(r) {
   L.push('', '*Hébergement*', `${h.nbSejours} séjour(s), ${h.nuitees} nuitée(s)${h.tauxVillas != null ? `, occupation des villas ${h.tauxVillas} %` : ''}${h.tauxChambres != null && h.nbChambres ? `, chambres ${h.tauxChambres} %` : ''}`)
   if (r.evenements.length) L.push('', `*Événements* : ${r.evenements.length}`, ...r.evenements.map(e => `• ${fmtDate(e.date)} — ${e.client} : devis ${f(e.devis)}, reçu ${f(e.acompte)}`))
   if (r.depenses?.parCategorie?.length) L.push('', '*Principales dépenses*', ...r.depenses.parCategorie.slice(0, 5).map(([c, m]) => `• ${c} : ${f(m)}`))
+  if (r.stock?.aAjouter?.length) L.push('', '*Stock à réapprovisionner*', ...r.stock.aAjouter.map(p => `• ${p.nom} : ${p.stock} en stock — à ajouter`))
+  if (r.stock?.nbEcarts) L.push('', `*Écarts d'inventaire* : ${r.stock.nbEcarts} produit(s), ${f(r.stock.valeurEcarts)}`, ...r.stock.ecarts.slice(0, 10).map(e => `• ${e.nom} : compté ${e.compte} / théorique ${e.theorique}`))
   if (r.creances.nb) L.push('', `*Factures à encaisser* : ${f(r.creances.total)} (${r.creances.nb} facture(s))`)
   if (r.meta.notes) L.push('', '*Remarques*', r.meta.notes)
   return L.join('\n')
