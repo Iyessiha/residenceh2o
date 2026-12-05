@@ -159,19 +159,6 @@ export function RapportPDF({ rapport: r, logo, entreprise }) {
           </View>
         </>)}
 
-        {r.stock && r.stock.aAjouter.length > 0 && (<>
-          <Text style={s.h2} minPresenceAhead={70}>Stock à réapprovisionner ({r.stock.aAjouter.length})</Text>
-          <Tableau colonnes={[{ cle: 'nom', titre: 'Produit', w: 50, gras: true }, { cle: 'stock', titre: 'En stock', w: 18, droite: true }, { cle: 'seuil', titre: 'Seuil', w: 14, droite: true }, { cle: 'statut', titre: 'Statut', w: 18, droite: true }]}
-            lignes={r.stock.aAjouter.map(p => ({ nom: p.nom, stock: p.stock, seuil: p.seuil || '—', statut: 'À ajouter' }))} />
-          <Text style={s.note}>État du stock au {date(r.meta.fin)} ; {r.stock.ok} produit(s) en quantité suffisante.</Text>
-        </>)}
-
-        {r.stock && r.stock.nbEcarts > 0 && (<>
-          <Text style={s.h2} minPresenceAhead={70}>Écarts d'inventaire ({r.stock.nbEcarts}) — {fcfa(r.stock.valeurEcarts)}</Text>
-          <Tableau colonnes={[{ cle: 'nom', titre: 'Produit', w: 46, gras: true }, { cle: 'compte', titre: 'Compté', w: 14, droite: true }, { cle: 'theo', titre: 'Théorique', w: 16, droite: true }, { cle: 'ecart', titre: 'Écart', w: 24, droite: true }]}
-            lignes={r.stock.ecarts.map(e => ({ nom: e.nom, compte: e.compte, theo: e.theorique, ecart: `${e.ecart > 0 ? '+' : ''}${e.ecart}` }))} />
-        </>)}
-
         {r.creances.nb > 0 && (<>
           <Text style={s.h2} minPresenceAhead={70}>Factures à encaisser ({r.creances.nb}) — {fcfa(r.creances.total)}</Text>
           <Tableau colonnes={[{ cle: 'numero', titre: 'N°', w: 15 }, { cle: 'client', titre: 'Client', w: 30, gras: true }, { cle: 'total', titre: 'Montant', w: 18, droite: true }, { cle: 'paye', titre: 'Payé', w: 18, droite: true }, { cle: 'reste', titre: 'Reste', w: 19, droite: true }]}

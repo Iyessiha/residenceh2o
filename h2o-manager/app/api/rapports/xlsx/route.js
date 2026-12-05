@@ -66,13 +66,6 @@ export async function POST(req) {
       [{ cle: 'cat', titre: 'Catégorie', largeur: 32 }, { cle: 'montant', titre: 'Montant (FCFA)', largeur: 18 }],
       r.depenses.parCategorie.map(([cat, montant]) => ({ cat, montant })), { montants: ['montant'], total: { cat: `TOTAL (${r.depenses.nb} dépense(s))`, montant: r.depenses.total } })
 
-    if (r.stock?.aAjouter?.length) feuille('Stock à ajouter', 'Stock à réapprovisionner',
-      [{ cle: 'nom', titre: 'Produit', largeur: 32 }, { cle: 'stock', titre: 'En stock', largeur: 12 }, { cle: 'seuil', titre: 'Seuil', largeur: 12 }, { cle: 'statut', titre: 'Statut', largeur: 14 }],
-      r.stock.aAjouter.map(p => ({ ...p, seuil: p.seuil || '', statut: 'À ajouter' })))
-    if (r.stock?.ecarts?.length) feuille('Écarts inventaire', "Écarts d'inventaire",
-      [{ cle: 'date', titre: 'Date', largeur: 14 }, { cle: 'nom', titre: 'Produit', largeur: 32 }, { cle: 'compte', titre: 'Compté', largeur: 12 }, { cle: 'theorique', titre: 'Théorique', largeur: 12 }, { cle: 'ecart', titre: 'Écart', largeur: 10 }, { cle: 'valeur', titre: 'Valeur (FCFA)', largeur: 16 }],
-      r.stock.ecarts.map(e => ({ ...e, date: date(e.date) })), { montants: ['valeur'] })
-
     feuille('À encaisser', 'Factures à encaisser (toutes périodes)',
       [{ cle: 'numero', titre: 'N°', largeur: 16 }, { cle: 'client', titre: 'Client', largeur: 28 }, { cle: 'total', titre: 'Montant', largeur: 16 }, { cle: 'paye', titre: 'Payé', largeur: 16 }, { cle: 'reste', titre: 'Reste', largeur: 16 }],
       r.creances.lignes, { montants: ['total', 'paye', 'reste'], total: { client: `TOTAL (${r.creances.nb} facture(s))`, reste: r.creances.total } })
