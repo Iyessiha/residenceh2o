@@ -6,7 +6,9 @@ import { useRole, estGestion } from '@/lib/useRole'
 import { chargerFinances, SOURCES as SOURCES_CA } from '@/lib/finance'
 
 const CAT_DEPENSES = [
-  'Salaires', 'Achats restaurant & bar', 'Boutique (achat marchandises)', 'Électricité', 'Eau', 'Internet & téléphone',
+  'Salaires', 'Approvisionnement · Aliments & denrées', 'Approvisionnement · Poissons & viandes', 'Approvisionnement · Fruits & légumes',
+  'Approvisionnement · Boissons', 'Approvisionnement · Gaz & charbon', 'Approvisionnement · Emballages & consommables',
+  'Achats restaurant & bar', 'Boutique (achat marchandises)', 'Électricité', 'Eau', 'Internet & téléphone',
   'Entretien & réparations', 'Fournitures & produits ménagers', 'Carburant & transport', 'Marketing & publicité',
   'Impôts & taxes', 'Loyer', 'Assurances', 'Frais bancaires', 'Commissions démarcheurs', 'Autre',
 ]
