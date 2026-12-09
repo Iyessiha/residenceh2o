@@ -32,6 +32,7 @@ function plage(p) {
 
 const VIDE = (type) => ({ type, date: iso(new Date()), categorie: type === 'depense' ? CAT_DEPENSES[0] : CAT_RECETTES[0], libelle: '', montant: '', mode_paiement: 'especes', beneficiaire: '', reference: '', compte: 'principal' })
 const RECHARGE_VIDE = () => ({ montant: '', date: iso(new Date()), sens: 'vers_caisse', libelle: '' })
+const ALIM_VIDE = () => ({ montant: '', date: iso(new Date()), de: 'La direction', mode_paiement: 'especes', libelle: '' })
 const estTransfert = (m) => !!m.transfert_id
 const compteDe = (m) => m.compte || 'principal'
 
@@ -51,6 +52,7 @@ export default function Tresorerie() {
   const [caisse, setCaisse] = useState({ solde: 0, indispo: false })   // solde de la caisse depuis toujours
   const [moisCourant, setMoisCourant] = useState(null)   // { recu, transfere, reste } : argent reçu des clients ce mois-ci et ce qui en a déjà été mis en caisse
   const [recharge, setRecharge] = useState(null)
+  const [alim, setAlim] = useState(null)   // alimentation directe de la caisse (argent reçu de la direction, etc.)
 
   useEffect(() => { if (estGestion(role)) charger() }, [role, periode])
 
@@ -130,12 +132,27 @@ export default function Tresorerie() {
   }
   async function supprimer(m) {
     const msg = estTransfert(m)
-      ? `Supprimer ce transfert (${formatFCFA(m.montant)}) ? Les deux écritures (compte principal et caisse) seront supprimées.`
+      ? `Supprimer ce mouvement de caisse (${formatFCFA(m.montant)}) ? ${m.categorie === 'Alimentation de la caisse' ? 'Le solde de la caisse diminuera d\'autant.' : 'Les deux écritures (compte principal et caisse) seront supprimées.'}`
       : `Supprimer « ${m.libelle} » (${formatFCFA(m.montant)}) ? Cette action est irréversible.`
     if (!window.confirm(msg)) return
     const { error } = await supabase.from('tresorerie').delete().eq('id', m.id)
     if (error) { window.alert(error.message); return }
     charger()
+  }
+
+  async function enregistrerAlim() {
+    const montant = parseInt(alim.montant) || 0
+    if (montant <= 0) { setErreur('Le montant doit être supérieur à 0.'); return }
+    setSaving(true); setErreur('')
+    const de = alim.de.trim() || 'La direction'
+    // Argent reçu de la direction : il entre en caisse sans être une recette de l'activité (transfert_id = hors résultat)
+    const { error } = await supabase.from('tresorerie').insert([{
+      type: 'recette', compte: 'caisse', date: alim.date, montant, mode_paiement: alim.mode_paiement, beneficiaire: de, reference: '',
+      categorie: 'Alimentation de la caisse', libelle: alim.libelle.trim() || `Argent reçu de : ${de}`, transfert_id: crypto.randomUUID(),
+    }])
+    setSaving(false)
+    if (error) { setErreur(error.message); return }
+    setAlim(null); charger()
   }
 
   async function enregistrerRecharge() {
@@ -148,9 +165,7 @@ export default function Tresorerie() {
     setSaving(true); setErreur('')
     const base = { date: recharge.date, montant, mode_paiement: 'especes', beneficiaire: '', reference: '' }
     let lignes
-    if (recharge.sens === 'externe') {
-      lignes = [{ ...base, type: 'recette', compte: 'caisse', categorie: 'Apport / capital', libelle: recharge.libelle.trim() || 'Apport extérieur dans la caisse' }]
-    } else {
+    {
       const versCaisse = recharge.sens === 'vers_caisse'
       const libelle = recharge.libelle.trim() || (versCaisse ? 'Recharge de la caisse' : 'Reversement de la caisse au compte principal')
       const transfert_id = crypto.randomUUID()
@@ -199,6 +214,7 @@ export default function Tresorerie() {
         </div>
         <div className="flex flex-wrap gap-2">
           <button onClick={exporterCSV} className="btn-secondary" disabled={liste.length === 0}>Exporter (CSV)</button>
+          <button onClick={() => { setErreur(''); setAlim(ALIM_VIDE()) }} className="btn-secondary" disabled={caisse.indispo}>💵 Recharger la caisse</button>
           <button onClick={() => { setErreur(''); setRecharge(RECHARGE_VIDE()) }} className="btn-secondary" disabled={caisse.indispo}>⇄ Transférer</button>
           <button onClick={() => ouvrir('recette')} className="btn-secondary">+ Recette</button>
           <button onClick={() => ouvrir('depense')} className="btn-primary">+ Dépense</button>
@@ -249,12 +265,15 @@ export default function Tresorerie() {
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 mt-3 pt-3 border-t" style={{ borderColor: 'var(--border-2)' }}>
             <p className="text-xs" style={{ color: 'var(--text-3)' }}>Caisse sur la période : entrées <strong style={{ color: '#16A34A' }}>{formatFCFA(rechargePeriode)}</strong> · dépenses <strong style={{ color: '#DC2626' }}>{formatFCFA(depensesCaissePeriode)}</strong></p>
-            <button className="btn-primary" onClick={() => { setEditId(null); setErreur(''); setForm({ ...VIDE('depense'), compte: 'caisse' }) }}>+ Dépense depuis la caisse</button>
+            <div className="flex flex-wrap gap-2">
+              <button className="btn-secondary" onClick={() => { setErreur(''); setAlim(ALIM_VIDE()) }}>💵 Recharger la caisse</button>
+              <button className="btn-primary" onClick={() => { setEditId(null); setErreur(''); setForm({ ...VIDE('depense'), compte: 'caisse' }) }}>+ Dépense depuis la caisse</button>
+            </div>
           </div>
         </>)}
       </div>
 
-      {erreur && !form && !recharge && <p className="text-sm mb-3" style={{ color: '#DC2626' }}>{erreur}</p>}
+      {erreur && !form && !recharge && !alim && <p className="text-sm mb-3" style={{ color: '#DC2626' }}>{erreur}</p>}
 
       {parCategorie.length > 0 && (
         <div className="card p-5 mb-6">
@@ -306,7 +325,7 @@ export default function Tresorerie() {
                   <td className="table-td text-xs" style={{ color: 'var(--text-2)' }}>{m.beneficiaire || '—'}</td>
                   <td className="table-td text-xs" style={{ color: 'var(--text-3)' }}>{PAIEMENTS[m.mode_paiement]}</td>
                   <td className="table-td text-right font-semibold whitespace-nowrap" style={{ color: estTransfert(m) ? 'var(--text-3)' : m.type === 'depense' ? '#DC2626' : '#16A34A' }}>
-                    {m.type === 'depense' ? '−' : '+'} {formatFCFA(m.montant)}{estTransfert(m) && <span className="block text-xs font-normal">↔ transfert</span>}</td>
+                    {m.type === 'depense' ? '−' : '+'} {formatFCFA(m.montant)}{estTransfert(m) && <span className="block text-xs font-normal">{m.categorie === 'Alimentation de la caisse' ? '↔ hors résultat' : '↔ transfert'}</span>}</td>
                   <td className="table-td">
                     {m.source === 'paie' ? (
                       <span className="text-xs" style={{ color: 'var(--text-3)' }} title="À annuler depuis la fiche de paie">Salaire</span>
@@ -326,6 +345,37 @@ export default function Tresorerie() {
         </div>
       </div>
 
+      {alim && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="rounded-2xl p-6 w-full max-w-md shadow-xl max-h-[92vh] overflow-y-auto" style={{ backgroundColor: 'var(--bg)' }}>
+            <div className="flex items-center justify-between mb-5">
+              <h2 className="text-lg font-bold" style={{ color: 'var(--text)' }}>Recharger la caisse</h2>
+              <button onClick={() => setAlim(null)} className="text-xl" style={{ color: 'var(--text-3)' }} aria-label="Fermer">×</button>
+            </div>
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div><label className="label">Date</label><input className="input" type="date" value={alim.date} onChange={e => setAlim(a => ({ ...a, date: e.target.value }))} /></div>
+                <div><label className="label">Montant reçu (FCFA) *</label><input className="input" type="number" min="1" value={alim.montant} onChange={e => setAlim(a => ({ ...a, montant: e.target.value }))} autoFocus /></div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div><label className="label">Reçu de</label><input className="input" value={alim.de} onChange={e => setAlim(a => ({ ...a, de: e.target.value }))} placeholder="La direction" /></div>
+                <div><label className="label">Mode</label>
+                  <select className="input" value={alim.mode_paiement} onChange={e => setAlim(a => ({ ...a, mode_paiement: e.target.value }))}>
+                    {Object.entries(PAIEMENTS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                  </select></div>
+              </div>
+              <div><label className="label">Libellé (facultatif)</label><input className="input" value={alim.libelle} onChange={e => setAlim(a => ({ ...a, libelle: e.target.value }))} placeholder="Ex. : fonds pour les achats du mois" /></div>
+              <p className="text-xs" style={{ color: 'var(--text-3)' }}>L'argent entre dans la caisse sans être compté comme une recette de l'activité : seules les dépenses faites avec cet argent apparaissent dans les rapports.</p>
+            </div>
+            {erreur && <p className="text-sm mt-3" style={{ color: '#DC2626' }}>{erreur}</p>}
+            <div className="flex gap-3 mt-5">
+              <button onClick={() => setAlim(null)} className="btn-secondary flex-1">Annuler</button>
+              <button onClick={enregistrerAlim} disabled={saving} className="btn-primary flex-1">{saving ? '…' : 'Ajouter à la caisse'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {recharge && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="rounded-2xl p-6 w-full max-w-md shadow-xl max-h-[92vh] overflow-y-auto" style={{ backgroundColor: 'var(--bg)' }}>
@@ -342,11 +392,8 @@ export default function Tresorerie() {
                 <select className="input" value={recharge.sens} onChange={e => setRecharge(r => ({ ...r, sens: e.target.value }))}>
                   <option value="vers_caisse">Argent reçu ce mois-ci → Caisse de dépenses</option>
                   <option value="vers_principal">Caisse de dépenses → Argent reçu ce mois-ci (retour)</option>
-                  <option value="externe">Apport extérieur → Caisse de dépenses</option>
                 </select>
-                <p className="text-xs mt-1" style={{ color: 'var(--text-3)' }}>{recharge.sens === 'externe'
-                  ? 'Argent venu d\'ailleurs : compté comme une recette « Apport / capital ».'
-                  : `Simple transfert entre l'argent reçu et la caisse : ce n'est ni une dépense ni une recette. Disponible : ${recharge.sens === 'vers_caisse' ? `reste transférable du mois ${moisCourant ? formatFCFA(moisCourant.reste) : '…'}` : `caisse ${formatFCFA(caisse.solde)}`}.`}</p></div>
+                <p className="text-xs mt-1" style={{ color: 'var(--text-3)' }}>{`Simple transfert entre l'argent reçu et la caisse : ce n'est ni une dépense ni une recette. Disponible : ${recharge.sens === 'vers_caisse' ? `reste transférable du mois ${moisCourant ? formatFCFA(moisCourant.reste) : '…'}` : `caisse ${formatFCFA(caisse.solde)}`}.`}</p></div>
               <div><label className="label">Libellé (facultatif)</label><input className="input" value={recharge.libelle} onChange={e => setRecharge(r => ({ ...r, libelle: e.target.value }))} placeholder="Ex. : fonds pour les achats de la semaine" /></div>
             </div>
             {erreur && <p className="text-sm mt-3" style={{ color: '#DC2626' }}>{erreur}</p>}
