@@ -49,7 +49,7 @@ export default function Tresorerie() {
   const [saving, setSaving] = useState(false)
   const [compteFiltre, setCompteFiltre] = useState('tous')   // 'tous' | 'principal' | 'caisse'
   const [caisse, setCaisse] = useState({ solde: 0, indispo: false })   // solde de la caisse depuis toujours
-  const [principal, setPrincipal] = useState(null)   // argent reçu des clients disponible sur le compte principal, depuis toujours
+  const [moisCourant, setMoisCourant] = useState(null)   // { recu, transfere, reste } : argent reçu des clients ce mois-ci et ce qui en a déjà été mis en caisse
   const [recharge, setRecharge] = useState(null)
 
   useEffect(() => { if (estGestion(role)) charger() }, [role, periode])
@@ -66,17 +66,21 @@ export default function Tresorerie() {
     else if (fin.erreur) setErreur(fin.erreur)
     setMouvements(m.data || [])
     setEncaisse(fin)
-    // Soldes des deux comptes depuis toujours (indépendants de la période) :
-    //   principal = tout ce qui a été encaissé des clients + recettes − dépenses ; caisse = recharges − dépenses payées en caisse
-    const [tous, finTout] = await Promise.all([
-      supabase.from('tresorerie').select('type, montant, compte').limit(20000),
-      periode === 'tout' ? Promise.resolve(fin) : chargerFinances(supabase, 'tout'),
+    // Caisse : solde depuis toujours (recharges − dépenses payées en caisse).
+    // Argent transférable : seulement l'argent reçu des clients CE MOIS-CI, moins ce qui a déjà été mis en caisse ce mois-ci.
+    const mois = plage('mois')
+    const [tous, finMois] = await Promise.all([
+      supabase.from('tresorerie').select('type, montant, compte, transfert_id, date').limit(20000),
+      periode === 'mois' ? Promise.resolve(fin) : chargerFinances(supabase, 'mois'),
     ])
-    if (tous.error) { setCaisse({ solde: 0, indispo: true }); setPrincipal(null) }
+    if (tous.error) { setCaisse({ solde: 0, indispo: true }); setMoisCourant(null) }
     else {
-      const net = (compte) => (tous.data || []).filter(x => (x.compte || 'principal') === compte).reduce((s, x) => s + (x.type === 'recette' ? x.montant : -x.montant), 0)
-      setCaisse({ solde: net('caisse'), indispo: false })
-      setPrincipal((finTout?.total.encaisse || 0) + net('principal'))
+      const lignes = tous.data || []
+      setCaisse({ solde: lignes.filter(x => x.compte === 'caisse').reduce((s, x) => s + (x.type === 'recette' ? x.montant : -x.montant), 0), indispo: false })
+      const duMois = lignes.filter(x => x.transfert_id && (x.compte || 'principal') === 'principal' && x.date >= mois.du && x.date <= mois.au)
+      const recu = finMois?.total.encaisse || 0
+      const transfere = duMois.reduce((s, x) => s + (x.type === 'depense' ? x.montant : -x.montant), 0)   // mis en caisse − remis sur le principal
+      setMoisCourant({ recu, transfere, reste: recu - transfere })
     }
     setLoading(false)
   }
@@ -137,8 +141,10 @@ export default function Tresorerie() {
   async function enregistrerRecharge() {
     const montant = parseInt(recharge.montant) || 0
     if (montant <= 0) { setErreur('Le montant du transfert doit être supérieur à 0.'); return }
-    const source = recharge.sens === 'vers_caisse' ? { nom: 'le compte principal', solde: principal } : recharge.sens === 'vers_principal' ? { nom: 'la caisse', solde: caisse.solde } : null
-    if (source && source.solde != null && montant > source.solde && !window.confirm(`${source.nom[0].toUpperCase() + source.nom.slice(1)} ne contient que ${formatFCFA(source.solde)}. Faire quand même ce transfert de ${formatFCFA(montant)} ?`)) return
+    const manque = recharge.sens === 'vers_caisse' && moisCourant && montant > moisCourant.reste
+      ? `Il ne reste que ${formatFCFA(Math.max(0, moisCourant.reste))} de l'argent reçu ce mois-ci à mettre en caisse.`
+      : recharge.sens === 'vers_principal' && montant > caisse.solde ? `La caisse ne contient que ${formatFCFA(caisse.solde)}.` : ''
+    if (manque && !window.confirm(`${manque} Faire quand même ce transfert de ${formatFCFA(montant)} ?`)) return
     setSaving(true); setErreur('')
     const base = { date: recharge.date, montant, mode_paiement: 'especes', beneficiaire: '', reference: '' }
     let lignes
@@ -228,12 +234,13 @@ export default function Tresorerie() {
         ) : (<>
           <div className="grid sm:grid-cols-[1fr_auto_1fr] items-center gap-3">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: 'var(--text-3)' }}>💼 Compte principal · argent reçu des clients</p>
-              <p className="text-2xl font-bold" style={{ color: (principal ?? 0) < 0 ? '#DC2626' : 'var(--primary)' }}>{principal == null ? '…' : formatFCFA(principal)} <span className="text-xs font-normal" style={{ color: 'var(--text-3)' }}>disponible</span></p>
+              <p className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: 'var(--text-3)' }}>💼 Argent reçu des clients ce mois-ci</p>
+              <p className="text-2xl font-bold" style={{ color: 'var(--primary)' }}>{moisCourant ? formatFCFA(moisCourant.reste) : '…'} <span className="text-xs font-normal" style={{ color: 'var(--text-3)' }}>transférable</span></p>
+              {moisCourant && <p className="text-xs mt-0.5" style={{ color: 'var(--text-3)' }}>reçu {formatFCFA(moisCourant.recu)} · déjà mis en caisse {formatFCFA(moisCourant.transfere)}</p>}
             </div>
             <div className="flex sm:flex-col gap-2 justify-center">
-              <button className="btn-secondary" onClick={() => { setErreur(''); setRecharge({ ...RECHARGE_VIDE(), sens: 'vers_caisse' }) }}>Principal → Caisse</button>
-              <button className="btn-secondary" onClick={() => { setErreur(''); setRecharge({ ...RECHARGE_VIDE(), sens: 'vers_principal' }) }}>Caisse → Principal</button>
+              <button className="btn-secondary" onClick={() => { setErreur(''); setRecharge({ ...RECHARGE_VIDE(), sens: 'vers_caisse' }) }}>Reçu du mois → Caisse</button>
+              <button className="btn-secondary" onClick={() => { setErreur(''); setRecharge({ ...RECHARGE_VIDE(), sens: 'vers_principal' }) }}>Caisse → Reçu du mois</button>
             </div>
             <div className="sm:text-right">
               <p className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: 'var(--text-3)' }}>🏦 Caisse de dépenses</p>
@@ -333,13 +340,13 @@ export default function Tresorerie() {
               </div>
               <div><label className="label">Sens du transfert</label>
                 <select className="input" value={recharge.sens} onChange={e => setRecharge(r => ({ ...r, sens: e.target.value }))}>
-                  <option value="vers_caisse">Compte principal → Caisse de dépenses</option>
-                  <option value="vers_principal">Caisse de dépenses → Compte principal</option>
+                  <option value="vers_caisse">Argent reçu ce mois-ci → Caisse de dépenses</option>
+                  <option value="vers_principal">Caisse de dépenses → Argent reçu ce mois-ci (retour)</option>
                   <option value="externe">Apport extérieur → Caisse de dépenses</option>
                 </select>
                 <p className="text-xs mt-1" style={{ color: 'var(--text-3)' }}>{recharge.sens === 'externe'
                   ? 'Argent venu d\'ailleurs : compté comme une recette « Apport / capital ».'
-                  : `Simple transfert entre vos deux comptes : ce n'est ni une dépense ni une recette. Disponible : ${recharge.sens === 'vers_caisse' ? `compte principal ${principal == null ? '…' : formatFCFA(principal)}` : `caisse ${formatFCFA(caisse.solde)}`}.`}</p></div>
+                  : `Simple transfert entre l'argent reçu et la caisse : ce n'est ni une dépense ni une recette. Disponible : ${recharge.sens === 'vers_caisse' ? `reste transférable du mois ${moisCourant ? formatFCFA(moisCourant.reste) : '…'}` : `caisse ${formatFCFA(caisse.solde)}`}.`}</p></div>
               <div><label className="label">Libellé (facultatif)</label><input className="input" value={recharge.libelle} onChange={e => setRecharge(r => ({ ...r, libelle: e.target.value }))} placeholder="Ex. : fonds pour les achats de la semaine" /></div>
             </div>
             {erreur && <p className="text-sm mt-3" style={{ color: '#DC2626' }}>{erreur}</p>}
