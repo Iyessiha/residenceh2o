@@ -115,10 +115,16 @@ export async function chargerFinances(supabase, periode) {
 // Les salaires y figurent dès qu'une fiche de paie est payée. Même découpage de période que le reste.
 export async function chargerTresorerie(supabase, periode) {
   const { debut, fin } = bornesPeriode(periode)
-  let q = supabase.from('tresorerie').select('type, categorie, montant, date').limit(5000)
-  if (debut) q = q.gte('date', ymd(debut))
-  if (fin) q = q.lt('date', ymd(fin))
-  const { data, error } = await q
+  // Les transferts vers la caisse ne sont ni des dépenses ni des recettes : on les écarte (colonne absente avant la migration caisse → repli)
+  const requete = (colonnes, sansTransferts) => {
+    let q = supabase.from('tresorerie').select(colonnes).limit(5000)
+    if (sansTransferts) q = q.is('transfert_id', null)
+    if (debut) q = q.gte('date', ymd(debut))
+    if (fin) q = q.lt('date', ymd(fin))
+    return q
+  }
+  let { data, error } = await requete('type, categorie, montant, date', true)
+  if (error && /transfert_id/.test(error.message || '')) ({ data, error } = await requete('type, categorie, montant, date', false))
   const lignes = data || []
   const depenses = lignes.filter(m => m.type === 'depense')
   const recettes = lignes.filter(m => m.type === 'recette')
