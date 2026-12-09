@@ -31,7 +31,7 @@ function plage(p) {
 }
 
 const VIDE = (type) => ({ type, date: iso(new Date()), categorie: type === 'depense' ? CAT_DEPENSES[0] : CAT_RECETTES[0], libelle: '', montant: '', mode_paiement: 'especes', beneficiaire: '', reference: '', compte: 'principal' })
-const RECHARGE_VIDE = () => ({ montant: '', date: iso(new Date()), source: 'principal', libelle: '' })
+const RECHARGE_VIDE = () => ({ montant: '', date: iso(new Date()), sens: 'vers_caisse', libelle: '' })
 const estTransfert = (m) => !!m.transfert_id
 const compteDe = (m) => m.compte || 'principal'
 
@@ -49,6 +49,7 @@ export default function Tresorerie() {
   const [saving, setSaving] = useState(false)
   const [compteFiltre, setCompteFiltre] = useState('tous')   // 'tous' | 'principal' | 'caisse'
   const [caisse, setCaisse] = useState({ solde: 0, indispo: false })   // solde de la caisse depuis toujours
+  const [principal, setPrincipal] = useState(null)   // argent reçu des clients disponible sur le compte principal, depuis toujours
   const [recharge, setRecharge] = useState(null)
 
   useEffect(() => { if (estGestion(role)) charger() }, [role, periode])
@@ -65,10 +66,18 @@ export default function Tresorerie() {
     else if (fin.erreur) setErreur(fin.erreur)
     setMouvements(m.data || [])
     setEncaisse(fin)
-    // Solde de la caisse : tous les mouvements du compte « caisse », quelle que soit la période
-    const c = await supabase.from('tresorerie').select('type, montant').eq('compte', 'caisse').limit(20000)
-    if (c.error) setCaisse({ solde: 0, indispo: true })
-    else setCaisse({ solde: (c.data || []).reduce((s, x) => s + (x.type === 'recette' ? x.montant : -x.montant), 0), indispo: false })
+    // Soldes des deux comptes depuis toujours (indépendants de la période) :
+    //   principal = tout ce qui a été encaissé des clients + recettes − dépenses ; caisse = recharges − dépenses payées en caisse
+    const [tous, finTout] = await Promise.all([
+      supabase.from('tresorerie').select('type, montant, compte').limit(20000),
+      periode === 'tout' ? Promise.resolve(fin) : chargerFinances(supabase, 'tout'),
+    ])
+    if (tous.error) { setCaisse({ solde: 0, indispo: true }); setPrincipal(null) }
+    else {
+      const net = (compte) => (tous.data || []).filter(x => (x.compte || 'principal') === compte).reduce((s, x) => s + (x.type === 'recette' ? x.montant : -x.montant), 0)
+      setCaisse({ solde: net('caisse'), indispo: false })
+      setPrincipal((finTout?.total.encaisse || 0) + net('principal'))
+    }
     setLoading(false)
   }
 
@@ -77,7 +86,7 @@ export default function Tresorerie() {
   const depenses = reels.filter(m => m.type === 'depense')
   const recettes = reels.filter(m => m.type === 'recette')
   const rechargePeriode = mouvements.filter(m => compteDe(m) === 'caisse' && m.type === 'recette').reduce((s, m) => s + m.montant, 0)
-  const depensesCaissePeriode = mouvements.filter(m => compteDe(m) === 'caisse' && m.type === 'depense').reduce((s, m) => s + m.montant, 0)
+  const depensesCaissePeriode = mouvements.filter(m => compteDe(m) === 'caisse' && m.type === 'depense' && !estTransfert(m)).reduce((s, m) => s + m.montant, 0)
   const totalDepenses = depenses.reduce((s, m) => s + m.montant, 0)
   const totalRecettes = recettes.reduce((s, m) => s + m.montant, 0)
   const totalEncaisse = encaisse?.total.encaisse || 0
@@ -117,7 +126,7 @@ export default function Tresorerie() {
   }
   async function supprimer(m) {
     const msg = estTransfert(m)
-      ? `Supprimer cette recharge de la caisse (${formatFCFA(m.montant)}) ? Les deux écritures (compte principal et caisse) seront supprimées.`
+      ? `Supprimer ce transfert (${formatFCFA(m.montant)}) ? Les deux écritures (compte principal et caisse) seront supprimées.`
       : `Supprimer « ${m.libelle} » (${formatFCFA(m.montant)}) ? Cette action est irréversible.`
     if (!window.confirm(msg)) return
     const { error } = await supabase.from('tresorerie').delete().eq('id', m.id)
@@ -127,21 +136,24 @@ export default function Tresorerie() {
 
   async function enregistrerRecharge() {
     const montant = parseInt(recharge.montant) || 0
-    if (montant <= 0) { setErreur('Le montant de la recharge doit être supérieur à 0.'); return }
+    if (montant <= 0) { setErreur('Le montant du transfert doit être supérieur à 0.'); return }
+    const source = recharge.sens === 'vers_caisse' ? { nom: 'le compte principal', solde: principal } : recharge.sens === 'vers_principal' ? { nom: 'la caisse', solde: caisse.solde } : null
+    if (source && source.solde != null && montant > source.solde && !window.confirm(`${source.nom[0].toUpperCase() + source.nom.slice(1)} ne contient que ${formatFCFA(source.solde)}. Faire quand même ce transfert de ${formatFCFA(montant)} ?`)) return
     setSaving(true); setErreur('')
-    const libelle = recharge.libelle.trim() || 'Recharge de la caisse'
     const base = { date: recharge.date, montant, mode_paiement: 'especes', beneficiaire: '', reference: '' }
     let lignes
-    if (recharge.source === 'principal') {
-      const transfert_id = crypto.randomUUID()
-      lignes = [
-        { ...base, type: 'depense', compte: 'principal', categorie: 'Transfert vers la caisse', libelle, transfert_id },
-        { ...base, type: 'recette', compte: 'caisse', categorie: 'Recharge de la caisse', libelle, transfert_id },
-      ]
+    if (recharge.sens === 'externe') {
+      lignes = [{ ...base, type: 'recette', compte: 'caisse', categorie: 'Apport / capital', libelle: recharge.libelle.trim() || 'Apport extérieur dans la caisse' }]
     } else {
-      lignes = [{ ...base, type: 'recette', compte: 'caisse', categorie: 'Apport / capital', libelle }]
+      const versCaisse = recharge.sens === 'vers_caisse'
+      const libelle = recharge.libelle.trim() || (versCaisse ? 'Recharge de la caisse' : 'Reversement de la caisse au compte principal')
+      const transfert_id = crypto.randomUUID()
+      lignes = [   // une seule requête : les deux écritures passent ensemble
+        { ...base, type: 'depense', compte: versCaisse ? 'principal' : 'caisse', categorie: versCaisse ? 'Transfert vers la caisse' : 'Transfert vers le compte principal', libelle, transfert_id },
+        { ...base, type: 'recette', compte: versCaisse ? 'caisse' : 'principal', categorie: versCaisse ? 'Recharge de la caisse' : 'Reversement de la caisse', libelle, transfert_id },
+      ]
     }
-    const { error } = await supabase.from('tresorerie').insert(lignes)   // une seule requête : les deux écritures passent ensemble
+    const { error } = await supabase.from('tresorerie').insert(lignes)
     setSaving(false)
     if (error) { setErreur(error.message); return }
     setRecharge(null); charger()
@@ -181,7 +193,7 @@ export default function Tresorerie() {
         </div>
         <div className="flex flex-wrap gap-2">
           <button onClick={exporterCSV} className="btn-secondary" disabled={liste.length === 0}>Exporter (CSV)</button>
-          <button onClick={() => { setErreur(''); setRecharge(RECHARGE_VIDE()) }} className="btn-secondary" disabled={caisse.indispo}>🏦 Recharger la caisse</button>
+          <button onClick={() => { setErreur(''); setRecharge(RECHARGE_VIDE()) }} className="btn-secondary" disabled={caisse.indispo}>⇄ Transférer</button>
           <button onClick={() => ouvrir('recette')} className="btn-secondary">+ Recette</button>
           <button onClick={() => ouvrir('depense')} className="btn-primary">+ Dépense</button>
         </div>
@@ -211,24 +223,28 @@ export default function Tresorerie() {
       </p>
 
       <div className="card p-4 mb-6" style={{ borderColor: 'var(--primary)' }}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: 'var(--text-3)' }}>🏦 Caisse (rechargeable)</p>
-            {caisse.indispo
-              ? <p className="text-sm" style={{ color: '#92400E' }}>La caisse n'est pas encore activée : exécutez le script SQL « caisse » dans Supabase.</p>
-              : <p className="text-2xl font-bold" style={{ color: caisse.solde < 0 ? '#DC2626' : 'var(--primary)' }}>{formatFCFA(caisse.solde)} <span className="text-xs font-normal" style={{ color: 'var(--text-3)' }}>disponible</span></p>}
-          </div>
-          {!caisse.indispo && (
-            <div className="text-xs space-y-0.5" style={{ color: 'var(--text-3)' }}>
-              <p>Sur la période : rechargée <strong style={{ color: '#16A34A' }}>{formatFCFA(rechargePeriode)}</strong></p>
-              <p>dépensée <strong style={{ color: '#DC2626' }}>{formatFCFA(depensesCaissePeriode)}</strong></p>
+        {caisse.indispo ? (
+          <p className="text-sm" style={{ color: '#92400E' }}>Les comptes Caisse / Principal ne sont pas encore activés : exécutez le script SQL « caisse » dans Supabase.</p>
+        ) : (<>
+          <div className="grid sm:grid-cols-[1fr_auto_1fr] items-center gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: 'var(--text-3)' }}>💼 Compte principal · argent reçu des clients</p>
+              <p className="text-2xl font-bold" style={{ color: (principal ?? 0) < 0 ? '#DC2626' : 'var(--primary)' }}>{principal == null ? '…' : formatFCFA(principal)} <span className="text-xs font-normal" style={{ color: 'var(--text-3)' }}>disponible</span></p>
             </div>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <button className="btn-secondary" disabled={caisse.indispo} onClick={() => { setErreur(''); setRecharge(RECHARGE_VIDE()) }}>Recharger</button>
-            <button className="btn-primary" disabled={caisse.indispo} onClick={() => { setEditId(null); setErreur(''); setForm({ ...VIDE('depense'), compte: 'caisse' }) }}>+ Dépense depuis la caisse</button>
+            <div className="flex sm:flex-col gap-2 justify-center">
+              <button className="btn-secondary" onClick={() => { setErreur(''); setRecharge({ ...RECHARGE_VIDE(), sens: 'vers_caisse' }) }}>Principal → Caisse</button>
+              <button className="btn-secondary" onClick={() => { setErreur(''); setRecharge({ ...RECHARGE_VIDE(), sens: 'vers_principal' }) }}>Caisse → Principal</button>
+            </div>
+            <div className="sm:text-right">
+              <p className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: 'var(--text-3)' }}>🏦 Caisse de dépenses</p>
+              <p className="text-2xl font-bold" style={{ color: caisse.solde < 0 ? '#DC2626' : 'var(--primary)' }}>{formatFCFA(caisse.solde)} <span className="text-xs font-normal" style={{ color: 'var(--text-3)' }}>disponible</span></p>
+            </div>
           </div>
-        </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 mt-3 pt-3 border-t" style={{ borderColor: 'var(--border-2)' }}>
+            <p className="text-xs" style={{ color: 'var(--text-3)' }}>Caisse sur la période : entrées <strong style={{ color: '#16A34A' }}>{formatFCFA(rechargePeriode)}</strong> · dépenses <strong style={{ color: '#DC2626' }}>{formatFCFA(depensesCaissePeriode)}</strong></p>
+            <button className="btn-primary" onClick={() => { setEditId(null); setErreur(''); setForm({ ...VIDE('depense'), compte: 'caisse' }) }}>+ Dépense depuis la caisse</button>
+          </div>
+        </>)}
       </div>
 
       {erreur && !form && !recharge && <p className="text-sm mb-3" style={{ color: '#DC2626' }}>{erreur}</p>}
@@ -307,7 +323,7 @@ export default function Tresorerie() {
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="rounded-2xl p-6 w-full max-w-md shadow-xl max-h-[92vh] overflow-y-auto" style={{ backgroundColor: 'var(--bg)' }}>
             <div className="flex items-center justify-between mb-5">
-              <h2 className="text-lg font-bold" style={{ color: 'var(--text)' }}>Recharger la caisse</h2>
+              <h2 className="text-lg font-bold" style={{ color: 'var(--text)' }}>Transférer de l'argent</h2>
               <button onClick={() => setRecharge(null)} className="text-xl" style={{ color: 'var(--text-3)' }} aria-label="Fermer">×</button>
             </div>
             <div className="space-y-3">
@@ -315,20 +331,21 @@ export default function Tresorerie() {
                 <div><label className="label">Date</label><input className="input" type="date" value={recharge.date} onChange={e => setRecharge(r => ({ ...r, date: e.target.value }))} /></div>
                 <div><label className="label">Montant (FCFA) *</label><input className="input" type="number" min="1" value={recharge.montant} onChange={e => setRecharge(r => ({ ...r, montant: e.target.value }))} /></div>
               </div>
-              <div><label className="label">Origine de l'argent</label>
-                <select className="input" value={recharge.source} onChange={e => setRecharge(r => ({ ...r, source: e.target.value }))}>
-                  <option value="principal">Prélevé sur le compte principal (transfert)</option>
-                  <option value="externe">Apport extérieur (argent venu d'ailleurs)</option>
+              <div><label className="label">Sens du transfert</label>
+                <select className="input" value={recharge.sens} onChange={e => setRecharge(r => ({ ...r, sens: e.target.value }))}>
+                  <option value="vers_caisse">Compte principal → Caisse de dépenses</option>
+                  <option value="vers_principal">Caisse de dépenses → Compte principal</option>
+                  <option value="externe">Apport extérieur → Caisse de dépenses</option>
                 </select>
-                <p className="text-xs mt-1" style={{ color: 'var(--text-3)' }}>{recharge.source === 'principal'
-                  ? 'Simple transfert entre vos deux comptes : ce n\'est ni une dépense ni une recette.'
-                  : 'Compté comme une recette « Apport / capital ».'}</p></div>
-              <div><label className="label">Libellé (facultatif)</label><input className="input" value={recharge.libelle} onChange={e => setRecharge(r => ({ ...r, libelle: e.target.value }))} placeholder="Recharge de la caisse" /></div>
+                <p className="text-xs mt-1" style={{ color: 'var(--text-3)' }}>{recharge.sens === 'externe'
+                  ? 'Argent venu d\'ailleurs : compté comme une recette « Apport / capital ».'
+                  : `Simple transfert entre vos deux comptes : ce n'est ni une dépense ni une recette. Disponible : ${recharge.sens === 'vers_caisse' ? `compte principal ${principal == null ? '…' : formatFCFA(principal)}` : `caisse ${formatFCFA(caisse.solde)}`}.`}</p></div>
+              <div><label className="label">Libellé (facultatif)</label><input className="input" value={recharge.libelle} onChange={e => setRecharge(r => ({ ...r, libelle: e.target.value }))} placeholder="Ex. : fonds pour les achats de la semaine" /></div>
             </div>
             {erreur && <p className="text-sm mt-3" style={{ color: '#DC2626' }}>{erreur}</p>}
             <div className="flex gap-3 mt-5">
               <button onClick={() => setRecharge(null)} className="btn-secondary flex-1">Annuler</button>
-              <button onClick={enregistrerRecharge} disabled={saving} className="btn-primary flex-1">{saving ? '…' : 'Recharger'}</button>
+              <button onClick={enregistrerRecharge} disabled={saving} className="btn-primary flex-1">{saving ? '…' : 'Transférer'}</button>
             </div>
           </div>
         </div>
