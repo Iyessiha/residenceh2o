@@ -44,6 +44,7 @@ const NAV = [
   { section: 'Administration' },
   { href: '/dashboard/equipe',       icon: '👨‍👩‍👧', label: 'Équipe & accès' },
   { href: '/dashboard/photos',       icon: '🖼️', label: 'Photos' },
+  { href: '/dashboard/utilisateurs', icon: '👤', label: 'Utilisateurs & accès (admin)', admin: true },
   { href: '/dashboard/controles',    icon: '🛡️', label: 'Contrôles (admin)', admin: true },
   { href: '/dashboard/cloture',      icon: '🔒', label: 'Clôture du mois (admin)', admin: true },
   { href: '/dashboard/journal',      icon: '🔎', label: 'Journal (admin)', admin: true },

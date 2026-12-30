@@ -6,7 +6,7 @@ import { useRole } from '@/lib/useRole'
 const TABLES = {
   reservations: 'Réservations', factures: 'Factures', commandes_restaurant: 'Commandes restaurant', evenements: 'Événements',
   ventes: 'Ventes boutique', options_sejour: 'Options de séjour', stock_mouvements: 'Stock — mouvements', stock_produits: 'Stock — produits',
-  stock_inventaires: 'Stock — inventaires', tresorerie: 'Trésorerie', fiches_paie: 'Fiches de paie', employes: 'Personnel',
+  stock_inventaires: 'Stock — inventaires', tresorerie: 'Trésorerie', fiches_paie: 'Fiches de paie', employes: 'Personnel', utilisateurs: 'Utilisateurs & accès',
 }
 const ACTIONS = { creation: 'Création', modification: 'Modification', suppression: 'Suppression' }
 const COULEUR = { creation: '#16A34A', modification: '#B45309', suppression: '#DC2626' }
