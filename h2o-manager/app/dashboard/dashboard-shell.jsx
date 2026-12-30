@@ -44,6 +44,8 @@ const NAV = [
   { section: 'Administration' },
   { href: '/dashboard/equipe',       icon: '👨‍👩‍👧', label: 'Équipe & accès' },
   { href: '/dashboard/photos',       icon: '🖼️', label: 'Photos' },
+  { href: '/dashboard/controles',    icon: '🛡️', label: 'Contrôles (admin)', admin: true },
+  { href: '/dashboard/cloture',      icon: '🔒', label: 'Clôture du mois (admin)', admin: true },
   { href: '/dashboard/journal',      icon: '🔎', label: 'Journal (admin)', admin: true },
   { href: '/dashboard/parametres',   icon: '⚙️', label: 'Paramètres' },
 ]
@@ -59,6 +61,7 @@ const PAGE_PAR_SOURCE = {
   reservations: '/dashboard/reservations',
   commandes_restaurant: '/dashboard/restaurant',
   ventes: '/dashboard/boutique',
+  audit_journal: '/dashboard/controles',
 }
 
 const heure = (iso) => (iso ? new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '')
