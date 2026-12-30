@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase'
 import { formatFCFA, formatDate } from '@/lib/utils'
-import { useRole, estGestion } from '@/lib/useRole'
+import { useAcces } from '@/lib/acces'
 
 const SERVICES = {
   direction: 'Direction', reception: 'Réception', restauration: 'Restauration', bar: 'Bar', menage: 'Ménage',
@@ -22,7 +22,7 @@ const totalIndemnites = (e) => (e.indemnites || []).reduce((s, i) => s + (Number
 
 export default function Personnel() {
   const supabase = createClient()
-  const role = useRole()
+  const { role, peut } = useAcces()
   const [employes, setEmployes] = useState([])
   const [loading, setLoading] = useState(true)
   const [erreur, setErreur] = useState('')
@@ -33,7 +33,7 @@ export default function Personnel() {
   const [editId, setEditId] = useState(null)
   const [saving, setSaving] = useState(false)
 
-  useEffect(() => { if (estGestion(role)) charger() }, [role])
+  useEffect(() => { if (peut('personnel')) charger() }, [role])
 
   async function charger() {
     setLoading(true)
@@ -102,7 +102,7 @@ export default function Personnel() {
   const masse = actifs.reduce((s, e) => s + (e.salaire_base || 0) + totalIndemnites(e), 0)
 
   if (role === undefined) return <p style={{ color: 'var(--text-3)' }}>Chargement…</p>
-  if (!estGestion(role)) {
+  if (!peut('personnel')) {
     return (
       <div className="card p-6">
         <h1 className="text-xl font-bold mb-2" style={{ color: 'var(--text)' }}>Personnel</h1>

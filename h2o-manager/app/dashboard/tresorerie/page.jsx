@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase'
 import { formatFCFA, formatDate } from '@/lib/utils'
-import { useRole, estGestion } from '@/lib/useRole'
+import { useAcces } from '@/lib/acces'
 import { chargerFinances, SOURCES as SOURCES_CA } from '@/lib/finance'
 
 const CAT_DEPENSES = [
@@ -38,7 +38,7 @@ const compteDe = (m) => m.compte || 'principal'
 
 export default function Tresorerie() {
   const supabase = createClient()
-  const role = useRole()
+  const { role, peut } = useAcces()
   const [periode, setPeriode] = useState('mois')
   const [typeFiltre, setTypeFiltre] = useState('tous')
   const [mouvements, setMouvements] = useState([])
@@ -54,7 +54,7 @@ export default function Tresorerie() {
   const [recharge, setRecharge] = useState(null)
   const [alim, setAlim] = useState(null)   // alimentation directe de la caisse (argent reçu de la direction, etc.)
 
-  useEffect(() => { if (estGestion(role)) charger() }, [role, periode])
+  useEffect(() => { if (peut('tresorerie')) charger() }, [role, periode])
 
   async function charger() {
     setLoading(true); setErreur('')
@@ -192,7 +192,7 @@ export default function Tresorerie() {
   }
 
   if (role === undefined) return <p style={{ color: 'var(--text-3)' }}>Chargement…</p>
-  if (!estGestion(role)) {
+  if (!peut('tresorerie')) {
     return (
       <div className="card p-6">
         <h1 className="text-xl font-bold mb-2" style={{ color: 'var(--text)' }}>Trésorerie</h1>

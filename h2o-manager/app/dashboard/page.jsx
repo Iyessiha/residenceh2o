@@ -3,7 +3,7 @@ import { useEffect, useState, useCallback } from 'react'
 import { createClient } from '@/lib/supabase'
 import { formatFCFA, formatDateShort, STATUT_COLORS, STATUT_LABELS } from '@/lib/utils'
 import { chargerFinances, chargerTresorerie, bornesPeriode, ymd, SOURCES as SOURCES_CA } from '@/lib/finance'
-import { useRole, estGestion } from '@/lib/useRole'
+import { useAcces } from '@/lib/acces'
 import Link from 'next/link'
 
 // Raccourcis : une seule ligne compacte sous l'en-tête
@@ -90,8 +90,8 @@ export default function Dashboard() {
   const [ventes, setVentes] = useState([])
   const [fin, setFin] = useState(null)
   const [treso, setTreso] = useState(null)   // dépenses / recettes (admin et gérance uniquement)
-  const role = useRole()
-  const gestion = estGestion(role)
+  const { role, peut } = useAcces()
+  const gestion = peut('tresorerie')
   const [sourceCmd, setSourceCmd] = useState('tous')
   const [toutVoir, setToutVoir] = useState(false)
   const [chargement, setChargement] = useState(true)

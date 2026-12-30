@@ -4,7 +4,7 @@ import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase'
 import { formatFCFA, formatDate } from '@/lib/utils'
-import { useRole, estGestion } from '@/lib/useRole'
+import { useAcces } from '@/lib/acces'
 
 const STATUTS = { brouillon: 'Brouillon', valide: 'Validée', paye: 'Payée' }
 const STATUT_COLORS = { brouillon: 'bg-gray-100 text-gray-600', valide: 'bg-blue-100 text-blue-700', paye: 'bg-green-100 text-green-800' }
@@ -52,7 +52,7 @@ function Lignes({ titre, lignes, onChange, avecTaux, calcules, ajout, sansMontan
 
 function Paie() {
   const supabase = createClient()
-  const role = useRole()
+  const { role, peut } = useAcces()
   const searchParams = useSearchParams()
   const employeParam = searchParams.get('employe')
 
@@ -71,7 +71,7 @@ function Paie() {
   const iframeRef = useRef(null)
   const paramTraite = useRef(false)
 
-  useEffect(() => { if (estGestion(role)) charger() }, [role, mois])
+  useEffect(() => { if (peut('paie')) charger() }, [role, mois])
 
   async function charger() {
     setLoading(true); setErreur('')
@@ -232,7 +232,7 @@ function Paie() {
   }
 
   if (role === undefined) return <p style={{ color: 'var(--text-3)' }}>Chargement…</p>
-  if (!estGestion(role)) {
+  if (!peut('paie')) {
     return (
       <div className="card p-6">
         <h1 className="text-xl font-bold mb-2" style={{ color: 'var(--text)' }}>Fiches de paie</h1>

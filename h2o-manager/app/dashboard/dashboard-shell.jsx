@@ -6,7 +6,7 @@ import { createClient } from '@/lib/supabase'
 import { afficherNotification, demanderPermissionNotifications } from '@/lib/notifications'
 import { activerSon, sonPret, jouerSon, lireSonsActifs, ecrireSonsActifs } from '@/lib/alertes'
 import { formatFCFA } from '@/lib/utils'
-import { estGestion } from '@/lib/useRole'
+import { useAcces, moduleDeChemin } from '@/lib/acces'
 
 const NAV = [
   { href: '/dashboard', icon: '📊', label: 'Tableau de bord' },
@@ -34,12 +34,12 @@ const NAV = [
 
   { section: 'Finance' },
   { href: '/dashboard/facturation',  icon: '🧾', label: 'Facturation' },
-  { href: '/dashboard/tresorerie',   icon: '💼', label: 'Trésorerie',     gestion: true },
+  { href: '/dashboard/tresorerie',   icon: '💼', label: 'Trésorerie' },
   { href: '/dashboard/rapports',     icon: '📈', label: 'Rapports' },
 
-  { section: 'Ressources humaines', gestion: true },
-  { href: '/dashboard/personnel',    icon: '🧑‍💼', label: 'Personnel',      gestion: true },
-  { href: '/dashboard/paie',         icon: '💵', label: 'Fiches de paie', gestion: true },
+  { section: 'Ressources humaines', modules: ['personnel', 'paie'] },
+  { href: '/dashboard/personnel',    icon: '🧑‍💼', label: 'Personnel' },
+  { href: '/dashboard/paie',         icon: '💵', label: 'Fiches de paie' },
 
   { section: 'Administration' },
   { href: '/dashboard/equipe',       icon: '👨‍👩‍👧', label: 'Équipe & accès' },
@@ -82,6 +82,7 @@ export default function DashboardLayout({ children }) {
   const [sonOk, setSonOk] = useState(false)
   const [userId, setUserId] = useState(null)
   const [role, setRole] = useState(null)
+  const acces = useAcces()
   const [notifs, setNotifs] = useState([])
   const [panelOuvert, setPanelOuvert] = useState(false)
   const supabase = createClient()
@@ -258,7 +259,7 @@ export default function DashboardLayout({ children }) {
 
       {/* Nav */}
       <nav className="flex-1 px-2 py-3 overflow-y-auto">
-        {NAV.filter(item => (!item.gestion || estGestion(role)) && (!item.admin || role === 'admin')).map((item, i) => {
+        {NAV.filter(item => (!item.admin || role === 'admin') && (!item.modules || item.modules.some(m => acces.peut(m))) && (!item.href || !moduleDeChemin(item.href) || acces.peut(moduleDeChemin(item.href)))).map((item, i) => {
           if (item.section) {
             return (
               <p key={`s-${i}`}
@@ -409,7 +410,9 @@ export default function DashboardLayout({ children }) {
 
         {/* Page content */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6" style={{ backgroundColor: 'var(--bg-2)', color: 'var(--text)' }}>
-          {children}
+          {acces.charge && moduleDeChemin(pathname) && !acces.peut(moduleDeChemin(pathname))
+            ? <div className="card p-6"><h1 className="text-xl font-bold mb-2" style={{ color: 'var(--text)' }}>Accès non autorisé</h1><p style={{ color: 'var(--text-3)' }}>Ce module n'est pas activé pour votre compte. Contactez l'administrateur si vous en avez besoin.</p></div>
+            : children}
         </main>
       </div>
 

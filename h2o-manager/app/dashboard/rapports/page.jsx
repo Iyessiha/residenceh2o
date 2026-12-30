@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase'
 import { formatFCFA } from '@/lib/utils'
-import { useRole, estGestion } from '@/lib/useRole'
+import { useAcces } from '@/lib/acces'
 import { ymd } from '@/lib/finance'
 import { construireRapport, raccourcisPeriode, resumeTexte, fmtDate } from '@/lib/rapport'
 
@@ -35,8 +35,8 @@ const Titre = ({ children, droite }) => (
 
 export default function Rapports() {
   const supabase = createClient()
-  const role = useRole()
-  const gestion = estGestion(role)
+  const { role, peut } = useAcces()
+  const gestion = peut('tresorerie')
 
   const raccourcis = useMemo(() => raccourcisPeriode(), [])
   const parDefaut = new Date().getDate() <= 10 ? 'mois_prec' : 'mois'   // le point se fait vers le 5 : il porte sur le mois écoulé
