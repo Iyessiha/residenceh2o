@@ -15,6 +15,8 @@ const bornesMois = (m) => {
   const [y, mo] = m.split('-').map(Number)
   return { du: iso(new Date(Date.UTC(y, mo - 1, 1))), au: iso(new Date(Date.UTC(y, mo, 0))) }
 }
+// Veille du 1er du mois : les mouvements datés ainsi comptent dans le « stock début » et non dans les « entrées »
+const veilleDuMois = (m) => { const [y, mo] = m.split('-').map(Number); return iso(new Date(Date.UTC(y, mo - 1, 0))) }
 const nomMois = (m) => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }) }
 const nombre = (v) => (v === '' || v == null ? 0 : parseInt(v, 10) || 0)
 
@@ -45,6 +47,7 @@ export default function StockPage() {
   const [erreur, setErreur] = useState('')
   const [saisie, setSaisie] = useState(null)      // { produit, type, quantite, date, note }
   const [formProduit, setFormProduit] = useState(null)
+  const [debutEdit, setDebutEdit] = useState(null)   // { produit, valeur, actuel }
   const [comptes, setComptes] = useState({})      // inventaire en cours : produit_id → quantité comptée
   const [noteInv, setNoteInv] = useState('')
   const [saving, setSaving] = useState(false)
@@ -127,6 +130,26 @@ export default function StockPage() {
     setSaisie(null); charger()
   }
 
+  async function enregistrerDebut() {
+    const q = nombre(debutEdit.valeur)
+    if (q < 0) { setErreur('Le stock début ne peut pas être négatif.'); return }
+    const diff = q - debutEdit.actuel
+    if (diff === 0) { setDebutEdit(null); return }
+    setSaving(true); setErreur('')
+    const { error } = await supabase.from('stock_mouvements').insert([{ produit_id: debutEdit.produit.id, type: 'ajustement', quantite: diff, date: veilleDuMois(mois), note: `Stock début ${nomMois(mois)}` }])
+    setSaving(false)
+    if (error) { setErreur(error.message); return }
+    setDebutEdit(null); charger()
+  }
+
+  async function mettreEnDebut(m) {
+    const mm = m.date.slice(0, 7)
+    if (!window.confirm(`Compter ces ${m.quantite} ${parId[m.produit_id]?.nom || ''} dans le « stock début » de ${nomMois(mm)} au lieu des entrées ?`)) return
+    const { error } = await supabase.from('stock_mouvements').update({ date: veilleDuMois(mm) }).eq('id', m.id)
+    if (error) { window.alert(error.message); return }
+    charger()
+  }
+
   async function supprimerMouvement(m) {
     if (!window.confirm(`Supprimer ce mouvement (${TYPES[m.type]} de ${m.quantite} ${parId[m.produit_id]?.nom || ''}) ?`)) return
     const { error } = await supabase.from('stock_mouvements').delete().eq('id', m.id)
@@ -183,7 +206,7 @@ export default function StockPage() {
     const premiersMouvements = { has: (id) => !dejaMouvements.has(id) }   // produit sans historique : le comptage devient son stock initial
     const r1 = await supabase.from('stock_inventaire_lignes').insert(comptees.map(l => ({ inventaire_id: inv.id, produit_id: l.p.id, produit_nom: l.p.nom, theorique: l.theorique, compte: l.compte, ecart: l.ecart, prix_unitaire: l.p.prix_unitaire })))
     const r2 = ecarts.length ? await supabase.from('stock_mouvements').insert(ecarts.map(l => premiersMouvements.has(l.p.id) && l.ecart > 0
-      ? { produit_id: l.p.id, type: 'entree', quantite: l.ecart, date, note: 'Stock initial' }
+      ? { produit_id: l.p.id, type: 'ajustement', quantite: l.ecart, date: veilleDuMois(date.slice(0, 7)), note: 'Stock initial (début du mois)' }
       : { produit_id: l.p.id, type: 'ajustement', quantite: l.ecart, date, note: `Inventaire du ${formatDate(date)}` })) : {}
     setSaving(false)
     if (r1.error || r2.error) { setErreur((r1.error || r2.error).message); return }
@@ -265,7 +288,7 @@ export default function StockPage() {
                 {premierDuGroupe(produitsCat, idx) && enteteGroupe(p, 10)}
                 <tr className="border-t" style={{ borderColor: 'var(--border-2)' }}>
                   <td className="table-td font-medium" style={{ color: 'var(--text)' }}><button type="button" className="text-left hover:underline" title="Modifier le produit" onClick={() => ouvrirModifProduit(p)}>{p.nom}</button> {bas && <span className="badge bg-amber-100 text-amber-800 ml-1">Stock bas</span>}{p.sans_stock && <span className="text-xs ml-1" style={{ color: 'var(--text-3)' }}>(prestation)</span>}</td>
-                  <td className="table-td text-right">{p.sans_stock ? '—' : x.debut}</td>
+                  <td className="table-td text-right">{p.sans_stock ? '—' : <button type="button" className="underline decoration-dotted hover:opacity-70" title="Saisir / corriger le stock début" onClick={() => { setErreur(''); setDebutEdit({ produit: p, valeur: String(x.debut), actuel: x.debut }) }}>{x.debut} ✏️</button>}</td>
                   <td className="table-td text-right">{p.sans_stock ? '—' : x.entrees}</td>
                   <td className="table-td text-right">{p.sans_stock ? '—' : x.dispo}</td>
                   <td className="table-td text-right font-semibold">{x.sorties}</td>
@@ -282,7 +305,7 @@ export default function StockPage() {
             {produitsCat.length > 0 && <tr className="border-t-2 font-bold" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-2)' }}>
               <td className="table-td" colSpan={4}>TOTAL VENDU</td><td className="table-td text-right">{totaux.sorties}</td><td className="table-td" colSpan={3}></td><td className="table-td text-right whitespace-nowrap">{formatFCFA(totaux.montant)}</td><td className="table-td"></td></tr>}
           </tbody></table></div></div>
-        <p className="text-xs mt-2" style={{ color: 'var(--text-3)' }}>Reste = stock début + entrées − sorties − pertes/écarts. Le stock début d'un mois est le reste du mois précédent.</p>
+        <p className="text-xs mt-2" style={{ color: 'var(--text-3)' }}>Reste = stock début + entrées − sorties − pertes/écarts. Le stock début d'un mois est le reste du mois précédent. Cliquez sur le chiffre du stock début pour le saisir ou le corriger : il n'est jamais compté dans les entrées.</p>
       </>)}
 
       {onglet === 'mouvements' && (
@@ -297,7 +320,7 @@ export default function StockPage() {
                   <td className="table-td text-xs font-semibold" style={{ color: TYPE_COULEUR[m.type] }}>{TYPES[m.type]}</td>
                   <td className="table-td text-right font-semibold">{m.type === 'ajustement' && m.quantite > 0 ? '+' : ''}{m.quantite}</td>
                   <td className="table-td text-xs" style={{ color: 'var(--text-3)' }}>{m.note || '—'}</td>
-                  <td className="table-td"><button className="text-xs px-2 py-1 rounded border hover:opacity-70" style={{ borderColor: 'var(--border)', color: '#C7391E' }} onClick={() => supprimerMouvement(m)} title="Supprimer">🗑</button></td>
+                  <td className="table-td whitespace-nowrap">{m.type === 'entree' && <button className="text-xs px-2 py-1 rounded border hover:opacity-70 mr-1" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }} onClick={() => mettreEnDebut(m)} title="Compter cette entrée dans le stock début">→ Stock début</button>}<button className="text-xs px-2 py-1 rounded border hover:opacity-70" style={{ borderColor: 'var(--border)', color: '#C7391E' }} onClick={() => supprimerMouvement(m)} title="Supprimer">🗑</button></td>
                 </tr>))}
           </tbody></table></div></div>
       )}
@@ -381,6 +404,21 @@ export default function StockPage() {
             </div>
             <div className="flex justify-end gap-2 mt-5"><button className="btn-secondary" onClick={() => { setSaisie(null); setErreur('') }}>Annuler</button>
               <button className="btn-primary" onClick={enregistrerMouvement} disabled={saving}>{saving ? 'Enregistrement…' : 'Enregistrer'}</button></div>
+          </div>
+        </div>
+      )}
+
+      {debutEdit && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="card w-full max-w-sm p-5">
+            <div className="flex justify-between items-center mb-4"><h2 className="font-semibold text-lg" style={{ color: 'var(--text)' }}>Stock début · {debutEdit.produit.nom}</h2>
+              <button className="text-xl" style={{ color: 'var(--text-3)' }} onClick={() => { setDebutEdit(null); setErreur('') }}>×</button></div>
+            <p className="text-xs mb-3" style={{ color: 'var(--text-3)' }}>Quantité en stock au 1er {nomMois(mois)}. Elle ne s'ajoute pas aux entrées du mois.</p>
+            <label className="label">Stock début</label>
+            <input className="input" type="number" inputMode="numeric" min="0" autoFocus value={debutEdit.valeur} onChange={e => setDebutEdit(d => ({ ...d, valeur: e.target.value }))} onKeyDown={e => { if (e.key === 'Enter') enregistrerDebut() }} />
+            {erreur && <p className="text-sm mt-2" style={{ color: '#DC2626' }}>{erreur}</p>}
+            <div className="flex justify-end gap-2 mt-5"><button className="btn-secondary" onClick={() => { setDebutEdit(null); setErreur('') }}>Annuler</button>
+              <button className="btn-primary" onClick={enregistrerDebut} disabled={saving}>{saving ? 'Enregistrement…' : 'Enregistrer'}</button></div>
           </div>
         </div>
       )}
