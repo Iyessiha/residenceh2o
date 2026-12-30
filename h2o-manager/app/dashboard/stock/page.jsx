@@ -162,7 +162,8 @@ export default function StockPage() {
   }
 
   async function supprimerMouvement(m) {
-    if (!window.confirm(`Supprimer ce mouvement (${TYPES[m.type]} de ${m.quantite} ${parId[m.produit_id]?.nom || ''}) ?`)) return
+    const annul = m.type === 'entree'
+    if (!window.confirm(annul ? `Annuler cette entrée saisie par erreur (${m.quantite} ${parId[m.produit_id]?.nom || ''}) ? Elle sera retirée du stock et l'annulation sera enregistrée dans le Journal.` : `Supprimer ce mouvement (${TYPES[m.type]} de ${m.quantite} ${parId[m.produit_id]?.nom || ''}) ?`)) return
     const { error } = await supabase.from('stock_mouvements').delete().eq('id', m.id)
     if (error) { window.alert(error.message); return }
     charger()
@@ -331,7 +332,7 @@ export default function StockPage() {
                   <td className="table-td text-xs font-semibold" style={{ color: TYPE_COULEUR[m.type] }}>{TYPES[m.type]}</td>
                   <td className="table-td text-right font-semibold">{m.type === 'ajustement' && m.quantite > 0 ? '+' : ''}{m.quantite}</td>
                   <td className="table-td text-xs" style={{ color: 'var(--text-3)' }}>{m.note || '—'}</td>
-                  <td className="table-td whitespace-nowrap">{m.type === 'entree' && estAdmin && <button className="text-xs px-2 py-1 rounded border hover:opacity-70 mr-1" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }} onClick={() => mettreEnDebut(m)} title="Compter cette entrée dans le stock début">→ Stock début</button>}<button className="text-xs px-2 py-1 rounded border hover:opacity-70" style={{ borderColor: 'var(--border)', color: '#C7391E' }} onClick={() => supprimerMouvement(m)} title="Supprimer">🗑</button></td>
+                  <td className="table-td whitespace-nowrap">{m.type === 'entree' && estAdmin && <button className="text-xs px-2 py-1 rounded border hover:opacity-70 mr-1" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }} onClick={() => mettreEnDebut(m)} title="Compter cette entrée dans le stock début">→ Stock début</button>}<button className="text-xs px-2 py-1 rounded border hover:opacity-70" style={{ borderColor: 'var(--border)', color: '#C7391E' }} onClick={() => supprimerMouvement(m)} title={m.type === 'entree' ? "Annuler cette entrée (saisie par erreur)" : 'Supprimer'}>{m.type === 'entree' ? '↩ Annuler' : '🗑'}</button></td>
                 </tr>))}
           </tbody></table></div></div>
       )}
