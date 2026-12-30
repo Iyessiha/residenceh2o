@@ -329,7 +329,8 @@ export default function Restaurant() {
   }
 
   // ── CRUD Menu ───────────────────────────────────────────
-  function openCreateMenu() { setEditIdMenu(null); setFormMenu(EMPTY_MENU); setShowFormMenu(true) }
+  const [suivreStock, setSuivreStock] = useState(true)
+  function openCreateMenu() { setEditIdMenu(null); setFormMenu(EMPTY_MENU); setSuivreStock(true); setShowFormMenu(true) }
   function openEditMenu(m) {
     setEditIdMenu(m.id)
     setFormMenu({ nom: m.nom, description: m.description || '', prix: m.prix, categorie: m.categorie, disponible: m.disponible, photo: m.photo || '' })
@@ -351,10 +352,26 @@ export default function Restaurant() {
   async function saveMenu() {
     setSavingMenu(true)
     const payload = { ...formMenu, prix: parseInt(formMenu.prix) || 0 }
+    const ancien = editIdMenu ? menuItems.find(x => x.id === editIdMenu) : null
     const { error } = editIdMenu
       ? await supabase.from('menu_restaurant').update(payload).eq('id', editIdMenu)
       : await supabase.from('menu_restaurant').insert([payload])
     if (error) { setSavingMenu(false); window.alert("Enregistrement impossible : " + error.message); return }
+    // Lien avec « Stock & inventaire » : l'article du menu y est créé (ou renommé) pour qu'on puisse suivre et corriger son stock
+    try {
+      const nom = (payload.nom || '').trim()
+      if (nom) {
+        if (ancien && ancien.nom?.trim() && ancien.nom.trim().toLowerCase() !== nom.toLowerCase()) {
+          await supabase.from('stock_produits').update({ nom }).ilike('nom', ancien.nom.trim())
+        }
+        if (!ancien && suivreStock) {
+          const { data: deja } = await supabase.from('stock_produits').select('id').ilike('nom', nom).limit(1)
+          if (!deja?.length) {
+            await supabase.from('stock_produits').insert([{ nom, categorie: DRINK_CATS.includes(payload.categorie) ? 'boisson' : 'nourriture', prix_unitaire: payload.prix, actif: true, ordre: 999 }])
+          }
+        }
+      }
+    } catch {}
     setShowFormMenu(false); setFormMenu(EMPTY_MENU); setEditIdMenu(null); loadMenu()
     setSavingMenu(false)
   }
@@ -816,6 +833,11 @@ export default function Restaurant() {
                 <input type="checkbox" id="dispo" checked={formMenu.disponible} onChange={e => setFormMenu(p => ({...p, disponible: e.target.checked}))} className="rounded" />
                 <label htmlFor="dispo" className="text-sm" style={{ color: 'var(--text-2)' }}>Disponible aujourd'hui</label>
               </div>
+              {!editIdMenu && (
+                <div className="flex items-center gap-2">
+                  <input type="checkbox" id="suivrestock" checked={suivreStock} onChange={e => setSuivreStock(e.target.checked)} className="rounded" />
+                  <label htmlFor="suivrestock" className="text-sm" style={{ color: 'var(--text-2)' }}>Suivre son stock (l'ajouter dans « Stock & inventaire »)</label>
+                </div>)}
             </div>
             <div className="flex gap-3 mt-5">
               <button onClick={() => setShowFormMenu(false)} className="btn-secondary flex-1">Annuler</button>
