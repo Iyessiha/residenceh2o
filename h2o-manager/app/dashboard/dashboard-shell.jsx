@@ -44,6 +44,7 @@ const NAV = [
   { section: 'Administration' },
   { href: '/dashboard/equipe',       icon: '👨‍👩‍👧', label: 'Équipe & accès' },
   { href: '/dashboard/photos',       icon: '🖼️', label: 'Photos' },
+  { href: '/dashboard/journal',      icon: '🔎', label: 'Journal (admin)', admin: true },
   { href: '/dashboard/parametres',   icon: '⚙️', label: 'Paramètres' },
 ]
 
@@ -253,7 +254,7 @@ export default function DashboardLayout({ children }) {
 
       {/* Nav */}
       <nav className="flex-1 px-2 py-3 overflow-y-auto">
-        {NAV.filter(item => !item.gestion || estGestion(role)).map((item, i) => {
+        {NAV.filter(item => (!item.gestion || estGestion(role)) && (!item.admin || role === 'admin')).map((item, i) => {
           if (item.section) {
             return (
               <p key={`s-${i}`}
